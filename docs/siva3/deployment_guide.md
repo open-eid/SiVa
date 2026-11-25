@@ -559,29 +559,45 @@ AIA settings apply to both the Generic and the TimeMark (BDOC) validator; signat
 
 | Property | Description |
 | -------- | ----------- |
-| **siva.externalResources.aia.acceptedProtocols** | Comma-separated list of protocols allowed in AIA URLs. Possible values: `HTTP`, `HTTPS`, `FTP`, `LDAP`, `FILE`. URLs with any other protocol are skipped without a request. Only HTTP and HTTPS should be used. Only the URL in the certificate is checked; redirects returned by the server are followed, also from HTTPS to HTTP. <ul><li>Default: **HTTP, HTTPS**</li></ul> |
+| **siva.externalResources.aia.acceptedProtocols** | Comma-separated list of protocols allowed in AIA URLs. Possible values: `HTTP`, `HTTPS`, `FTP`, `LDAP`, `FILE`. URLs with any other protocol are skipped without a request. Protocols are matched exactly: `HTTP` does not allow `HTTPS` URLs. Redirects returned by the server are followed only if the target protocol is also in this list, at most 5 times; with the default value this includes redirects from HTTPS to HTTP. Only HTTP and HTTPS should be used, see the warning below. <ul><li>Default: **HTTP, HTTPS**</li></ul> |
 | **siva.externalResources.aia.connectTimeout** | Timeout for establishing the connection. <ul><li>Default: **5s**</li></ul> |
-| **siva.externalResources.aia.readTimeout** | Maximum wait for the next data while reading the response. This is not a limit on the total download time. <ul><li>Default: **10s**</li></ul> |
+| **siva.externalResources.aia.readTimeout** | Maximum wait for the next data while reading the response. This is not a limit on the total download time, see `maxDownloadDuration`. Should not be longer than `maxDownloadDuration`, otherwise it has no effect and SiVa logs a warning at startup. <ul><li>Default: **10s**</li></ul> |
+| **siva.externalResources.aia.maxDownloadDuration** | Maximum total time of one download, including establishing the connection, the TLS handshake, the response headers and body, and redirects. When the time runs out, the download is aborted and the certificate is not used. <ul><li>Default: **15s**</li></ul> |
 | **siva.externalResources.aia.maxResponseSize** | Maximum response size. Reading stops when the limit is exceeded and the certificate is not used. <ul><li>Default: **1MB**</li></ul> |
-| **siva.externalResources.signaturePolicyDocument.acceptedProtocols** | Comma-separated list of protocols allowed in signature policy document URLs. Possible values: `HTTP`, `HTTPS`, `FTP`, `FILE`. Only HTTP and HTTPS should be used. Redirects are followed only to the same protocol. <ul><li>Default: **HTTP, HTTPS**</li></ul> |
+| **siva.externalResources.signaturePolicyDocument.acceptedProtocols** | Comma-separated list of protocols allowed in signature policy document URLs. Possible values: `HTTP`, `HTTPS`, `FTP`, `FILE`. URLs with any other protocol are skipped without a request. Protocols are matched exactly: `HTTP` does not allow `HTTPS` URLs. Redirects returned by the server are followed only if the target protocol is also in this list, at most 5 times; with the default value this includes redirects from HTTPS to HTTP. Only HTTP and HTTPS should be used, see the warning below. <ul><li>Default: **HTTP, HTTPS**</li></ul> |
 | **siva.externalResources.signaturePolicyDocument.connectTimeout** | Timeout for establishing the connection. <ul><li>Default: **5s**</li></ul> |
-| **siva.externalResources.signaturePolicyDocument.readTimeout** | Maximum wait for the next data while reading the response. This is not a limit on the total download time. <ul><li>Default: **10s**</li></ul> |
+| **siva.externalResources.signaturePolicyDocument.readTimeout** | Maximum wait for the next data while reading the response. This is not a limit on the total download time, see `maxDownloadDuration`. Should not be longer than `maxDownloadDuration`, otherwise it has no effect and SiVa logs a warning at startup. <ul><li>Default: **10s**</li></ul> |
+| **siva.externalResources.signaturePolicyDocument.maxDownloadDuration** | Maximum total time of one download, including establishing the connection, the TLS handshake, the response headers and body, and redirects. When the time runs out, the download is aborted and the signature policy document is not used. <ul><li>Default: **30s**</li></ul> |
 | **siva.externalResources.signaturePolicyDocument.maxResponseSize** | Maximum response size. Reading stops when the limit is exceeded and the signature policy document is not used. <ul><li>Default: **4MB**</li></ul> |
 
 Example:
 ```text
 siva.externalResources.signaturePolicyDocument.readTimeout=15s
 siva.externalResources.aia.readTimeout=5s
+siva.externalResources.aia.maxDownloadDuration=20s
 ```
 
 !!! note
-    Timeouts take a whole number with a unit `ms`, `s`, `m`, `h` or `d` (for example `500ms`, `10s`), or an ISO-8601 duration (for example `PT10S`, `PT1.5S`). Decimals need the ISO-8601 form: `1.5s` is rejected.
+    `maxDownloadDuration` applies to HTTP and HTTPS URLs only. For signature policy document URLs, `connectTimeout`, `readTimeout` and `maxResponseSize` are also applied to FTP and FILE URLs. For AIA URLs, no limits are applied to FTP, LDAP and FILE URLs.
+
+!!! warning
+    Do not enable FTP. The Java FTP client used for FTP URLs can exhaust the JVM memory when the server closes the connection in the middle of its greeting. A single validated document can make SiVa unavailable, and no timeout prevents it. This applies to both AIA and signature policy document URLs.
+
+!!! note
+    Timeouts and durations take a whole number with a unit `ms`, `s`, `m`, `h` or `d` (for example `500ms`, `10s`), or an ISO-8601 duration (for example `PT10S`, `PT1.5S`). Decimals need the ISO-8601 form: `1.5s` is rejected.
     Sizes take a whole number with an upper-case unit `B`, `KB`, `MB` or `GB` (for example `512KB`); 1KB is 1024 bytes.
     A value without a unit is read as milliseconds or bytes.
     Values must be positive and at most 2147483647 milliseconds (about 24.8 days) or 2147483647 bytes (one byte less than `2GB`), otherwise SiVa fails to start.
 
 !!! note
     For BDOC validation, these AIA settings replace the AIA-related settings in the digidoc4j configuration file.
+
+!!! note
+    Changes compared to SiVa 3.11.2:
+    `acceptedProtocols` values are matched exactly. A configuration that lists only `HTTP` no longer allows HTTPS URLs; add `HTTPS` to keep them allowed.
+    Redirects of AIA downloads were followed without checking this list; they are now followed only to the listed protocols, at most 5 times.
+    Redirects of signature policy document downloads were followed only to the same protocol; they are now followed to any listed protocol (for example from HTTP to HTTPS), at most 5 times.
+    A download that takes longer than `maxDownloadDuration` is aborted; earlier a slow download had no limit on its total time.
 
 ## Demo webapp parameters
 

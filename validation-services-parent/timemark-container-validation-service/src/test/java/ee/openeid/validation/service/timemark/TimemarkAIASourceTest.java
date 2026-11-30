@@ -22,6 +22,7 @@ import ee.openeid.siva.validation.configuration.ReportConfigurationProperties;
 import ee.openeid.siva.validation.document.report.Reports;
 import ee.openeid.siva.validation.service.signature.policy.ConstraintLoadingSignaturePolicyService;
 import ee.openeid.siva.validation.validator.AIASourceFactory;
+import ee.openeid.siva.validation.validator.ExternalResourceWatchdog;
 import ee.openeid.tsl.TSLRefresher;
 import ee.openeid.tsl.TSLValidationJobFactory;
 import ee.openeid.tsl.configuration.TSLLoaderConfiguration;
@@ -81,12 +82,14 @@ class TimemarkAIASourceTest {
     @Autowired
     private ProxyConfig proxyConfig;
     @Autowired
+    private ExternalResourceWatchdog watchdog;
+    @Autowired
     private TimemarkContainerValidationService validationService;
 
     @Test
     void validateDocument_WhenCertificateAiaUrlIsFileUrl_DoesNotFetchIt() {
         DefaultAIASource configuredSource = (DefaultAIASource) new AIALoaderConfiguration()
-                .aiaSourceFactory(aiaLoaderProperties, proxyConfig).create();
+                .aiaSourceFactory(aiaLoaderProperties, proxyConfig, watchdog).create();
         DataLoader dataLoader = mock(DataLoader.class);
         configuredSource.setDataLoader(dataLoader);
         AIASource aiaSource = spy(configuredSource);

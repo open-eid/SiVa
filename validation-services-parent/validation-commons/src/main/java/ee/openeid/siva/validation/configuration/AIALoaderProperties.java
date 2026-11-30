@@ -20,10 +20,12 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.util.unit.DataSize;
 import org.springframework.validation.annotation.Validated;
 
+import java.time.Duration;
+
 @Validated
 @ConfigurationProperties(prefix = "siva.external-resources.aia")
 public class AIALoaderProperties extends ExternalResourceLoaderProperties {
     public AIALoaderProperties() {
-        super(DataSize.ofMegabytes(1));
+        super(DataSize.ofMegabytes(1), Duration.ofSeconds(15));
     }
 }

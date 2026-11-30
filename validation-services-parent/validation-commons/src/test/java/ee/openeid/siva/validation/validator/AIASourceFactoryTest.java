@@ -31,6 +31,7 @@ import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.GeneralName;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -60,9 +61,12 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.verify;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.empty;
+import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.lessThan;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.sameInstance;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
@@ -71,6 +75,7 @@ class AIASourceFactoryTest {
 
     private static final List<Protocol> HTTP_AND_HTTPS = List.of(Protocol.HTTP, Protocol.HTTPS);
     private static final Duration READ_TIMEOUT = Duration.ofSeconds(5);
+    private static final ExternalResourceWatchdog WATCHDOG = new ExternalResourceWatchdog();
 
     private static KeyPair keyPair;
     private static byte[] issuerCertificate;
@@ -91,6 +96,11 @@ class AIASourceFactoryTest {
         generator.initialize(2048);
         keyPair = generator.generateKeyPair();
         issuerCertificate = certificate(null).getEncoded();
+    }
+
+    @AfterAll
+    static void closeWatchdog() {
+        WATCHDOG.close();
     }
 
     @BeforeEach
@@ -224,6 +234,23 @@ class AIASourceFactoryTest {
         assertThat(certificates, empty());
     }
 
+    @Test
+    void getCertificatesByAIA_WhenResponseIsDribbledPastMaxDownloadDuration_ReturnsEmptyAtBudget() throws Exception {
+        // Each chunk arrives well within READ_TIMEOUT, so without the budget this would succeed after ~10 s
+        Duration budget = Duration.ofSeconds(1);
+        stubFor(get("/dribble").willReturn(ok().withBody(issuerCertificate).withChunkedDribbleDelay(20, 10_000)));
+        AIASource aiaSource = createFactory(HTTP_AND_HTTPS, issuerCertificate.length, READ_TIMEOUT, budget).create();
+        CertificateToken certificate = certificate(baseUrl + "/dribble");
+
+        long start = System.nanoTime();
+        Set<CertificateToken> certificates = assertTimeoutPreemptively(Duration.ofSeconds(5),
+                () -> aiaSource.getCertificatesByAIA(certificate));
+        Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
+
+        assertThat(certificates, empty());
+        assertThat(elapsed, allOf(greaterThanOrEqualTo(budget), lessThan(budget.plusSeconds(1))));
+    }
+
     private static String writeIssuerFile(Path directory) throws Exception {
         return Files.write(directory.resolve("issuer.crt.pem"), issuerCertificate).toUri().toString();
     }
@@ -244,11 +271,17 @@ class AIASourceFactoryTest {
     }
 
     private static AIASourceFactory createFactory(List<Protocol> acceptedProtocols, int maxResponseSize, Duration readTimeout) {
+        return createFactory(acceptedProtocols, maxResponseSize, readTimeout, new AIALoaderProperties().getMaxDownloadDuration());
+    }
+
+    private static AIASourceFactory createFactory(List<Protocol> acceptedProtocols, int maxResponseSize, Duration readTimeout,
+                                                  Duration maxDownloadDuration) {
         AIALoaderProperties properties = new AIALoaderProperties();
+        properties.setMaxDownloadDuration(maxDownloadDuration);
         properties.setAcceptedProtocols(acceptedProtocols);
         properties.setConnectTimeout(Duration.ofSeconds(1));
         properties.setReadTimeout(readTimeout);
         properties.setMaxResponseSize(DataSize.ofBytes(maxResponseSize));
-        return new AIALoaderConfiguration().aiaSourceFactory(properties, new ProxyConfig());
+        return new AIALoaderConfiguration().aiaSourceFactory(properties, new ProxyConfig(), WATCHDOG);
     }
 }

@@ -21,16 +21,21 @@ import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotNull;
 import lombok.Getter;
 import lombok.Setter;
+import lombok.extern.slf4j.Slf4j;
 import org.hibernate.validator.constraints.time.DurationMax;
 import org.hibernate.validator.constraints.time.DurationMin;
+import org.springframework.beans.factory.InitializingBean;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.util.unit.DataSize;
 
 import java.time.Duration;
 import java.util.List;
 
+@Slf4j
 @Getter
 @Setter
-public abstract class ExternalResourceLoaderProperties {
+public abstract class ExternalResourceLoaderProperties implements InitializingBean {
 
     private static final String DURATION_MIN_MESSAGE = "must be at least 1 ms";
     private static final String DURATION_MAX_MESSAGE = "must be at most " + Integer.MAX_VALUE + " ms";
@@ -51,8 +56,25 @@ public abstract class ExternalResourceLoaderProperties {
     @NotNull
     private DataSize maxResponseSize;
 
-    protected ExternalResourceLoaderProperties(DataSize defaultMaxResponseSize) {
+    @NotNull
+    @DurationMin(millis = 1, message = "max-download-duration " + DURATION_MIN_MESSAGE)
+    @DurationMax(millis = Integer.MAX_VALUE, message = "max-download-duration " + DURATION_MAX_MESSAGE)
+    private Duration maxDownloadDuration;
+
+    protected ExternalResourceLoaderProperties(DataSize defaultMaxResponseSize, Duration defaultMaxDownloadDuration) {
         this.maxResponseSize = defaultMaxResponseSize;
+        this.maxDownloadDuration = defaultMaxDownloadDuration;
+    }
+
+    @Override
+    public void afterPropertiesSet() {
+        // Not a validation error: existing installations with a long read-timeout must keep starting
+        // when the new max-download-duration default is shorter
+        if (readTimeout.compareTo(maxDownloadDuration) > 0) {
+            String prefix = AnnotatedElementUtils.findMergedAnnotation(getClass(), ConfigurationProperties.class).prefix();
+            log.warn("{}.read-timeout ({}) is longer than {}.max-download-duration ({}), read-timeout has no effect",
+                    prefix, readTimeout, prefix, maxDownloadDuration);
+        }
     }
 
     @AssertTrue(message = "max-response-size must be at least 1 B and at most " + Integer.MAX_VALUE + " B")

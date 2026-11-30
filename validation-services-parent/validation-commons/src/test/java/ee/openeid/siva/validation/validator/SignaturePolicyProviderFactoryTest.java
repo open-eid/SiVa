@@ -19,43 +19,73 @@ package ee.openeid.siva.validation.validator;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import ee.openeid.siva.validation.configuration.SignaturePolicyDocumentLoaderConfiguration;
 import ee.openeid.siva.validation.configuration.SignaturePolicyDocumentLoaderProperties;
+import eu.europa.esig.dss.model.DSSDocument;
 import eu.europa.esig.dss.spi.DSSUtils;
 import eu.europa.esig.dss.spi.client.http.Protocol;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.util.unit.DataSize;
 
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.ok;
 import static com.github.tomakehurst.wiremock.client.WireMock.stubFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.verify;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.allOf;
+import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.lessThan;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.Matchers.sameInstance;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 class SignaturePolicyProviderFactoryTest {
 
     private static final int MAX_SIZE = 1024;
     private static final byte[] POLICY = "policy document".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] SECRET = "secret file content".getBytes(StandardCharsets.UTF_8);
+    private static final List<Protocol> HTTP_AND_HTTPS = List.of(Protocol.HTTP, Protocol.HTTPS);
+    private static final Duration READ_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration MAX_DOWNLOAD_DURATION = new SignaturePolicyDocumentLoaderProperties().getMaxDownloadDuration();
+    private static final List<String> PROXY_PROPERTIES = List.of("http.proxyHost", "http.proxyPort", "http.nonProxyHosts");
+    private static final ExternalResourceWatchdog WATCHDOG = new ExternalResourceWatchdog();
 
+    private final Map<String, String> savedProxyProperties = new HashMap<>();
     private String baseUrl;
     private SignaturePolicyProviderFactory signaturePolicyProviderFactory;
 
     @RegisterExtension
     static WireMockExtension wireMock = WireMockExtension.newInstance()
-            .options(wireMockConfig().dynamicPort())
+            // Jetty's gzip holds back flushed chunks until the response ends, which breaks the dribble test
+            .options(wireMockConfig().dynamicPort().gzipDisabled(true))
             .configureStaticDsl(true)
             .failOnUnmatchedRequests(true)
             .build();
@@ -63,7 +93,24 @@ class SignaturePolicyProviderFactoryTest {
     @BeforeEach
     void setUp() {
         baseUrl = wireMock.baseUrl();
-        signaturePolicyProviderFactory = createFactory(List.of(Protocol.HTTP, Protocol.HTTPS), Duration.ofSeconds(5));
+        signaturePolicyProviderFactory = createFactory(HTTP_AND_HTTPS, READ_TIMEOUT, MAX_DOWNLOAD_DURATION);
+        PROXY_PROPERTIES.forEach(name -> savedProxyProperties.put(name, System.getProperty(name)));
+    }
+
+    @AfterEach
+    void restoreProxyProperties() {
+        savedProxyProperties.forEach((name, value) -> {
+            if (value == null) {
+                System.clearProperty(name);
+            } else {
+                System.setProperty(name, value);
+            }
+        });
+    }
+
+    @AfterAll
+    static void closeWatchdog() {
+        WATCHDOG.close();
     }
 
     @Test
@@ -75,22 +122,60 @@ class SignaturePolicyProviderFactoryTest {
     void getSignaturePolicyByUrl_WhenHttpUrl_ReturnsDocument() {
         stubFor(get("/policy").willReturn(ok().withBody(POLICY)));
 
-        assertThat(DSSUtils.toByteArray(signaturePolicyProviderFactory.create().getSignaturePolicyByUrl(baseUrl + "/policy")), is(POLICY));
+        assertThat(download(baseUrl + "/policy"), is(POLICY));
     }
 
     @Test
     void getSignaturePolicyByUrl_WhenFileUrl_ReturnsNull(@TempDir Path tempDir) throws IOException {
-        String url = writePolicyFile(tempDir);
+        String url = writeFile(tempDir, POLICY);
 
         assertThat(signaturePolicyProviderFactory.create().getSignaturePolicyByUrl(url), nullValue());
     }
 
     @Test
     void getSignaturePolicyByUrl_WhenFileProtocolIsAccepted_ReturnsDocument(@TempDir Path tempDir) throws IOException {
-        String url = writePolicyFile(tempDir);
-        SignaturePolicyProviderFactory fileFactory = createFactory(List.of(Protocol.FILE), Duration.ofSeconds(5));
+        String url = writeFile(tempDir, POLICY);
+        SignaturePolicyProviderFactory fileFactory = createFactory(List.of(Protocol.FILE), READ_TIMEOUT, MAX_DOWNLOAD_DURATION);
 
         assertThat(DSSUtils.toByteArray(fileFactory.create().getSignaturePolicyByUrl(url)), is(POLICY));
+    }
+
+    @Test
+    void getSignaturePolicyByUrl_WhenFileIsExactlyMaxSize_ReturnsDocument(@TempDir Path tempDir) throws IOException {
+        byte[] content = new byte[MAX_SIZE];
+        String url = writeFile(tempDir, content);
+        SignaturePolicyProviderFactory fileFactory = createFactory(List.of(Protocol.FILE), READ_TIMEOUT, MAX_DOWNLOAD_DURATION);
+
+        assertThat(DSSUtils.toByteArray(fileFactory.create().getSignaturePolicyByUrl(url)), is(content));
+    }
+
+    @Test
+    void getSignaturePolicyByUrl_WhenFileIsOverMaxSize_ReturnsNull(@TempDir Path tempDir) throws IOException {
+        String url = writeFile(tempDir, new byte[MAX_SIZE + 1]);
+        SignaturePolicyProviderFactory fileFactory = createFactory(List.of(Protocol.FILE), READ_TIMEOUT, MAX_DOWNLOAD_DURATION);
+
+        assertThat(fileFactory.create().getSignaturePolicyByUrl(url), nullValue());
+    }
+
+    @Test
+    void getSignaturePolicyByUrl_WhenLdapProtocolIsAccepted_ReturnsNullWithoutConnecting() throws IOException {
+        SignaturePolicyProviderFactory ldapFactory = createFactory(List.of(Protocol.LDAP), READ_TIMEOUT, MAX_DOWNLOAD_DURATION);
+
+        try (ServerSocket ldapServer = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            ldapServer.setSoTimeout(500);
+            String url = "ldap://localhost:" + ldapServer.getLocalPort() + "/cn=policy";
+
+            assertThat(ldapFactory.create().getSignaturePolicyByUrl(url), nullValue());
+            assertThrows(SocketTimeoutException.class, ldapServer::accept);
+        }
+    }
+
+    @Test
+    void getSignaturePolicyByUrl_WhenNoProtocolsAccepted_ReturnsNullWithoutRequest() {
+        SignaturePolicyProviderFactory factory = createFactory(List.of(), READ_TIMEOUT, MAX_DOWNLOAD_DURATION);
+
+        assertThat(factory.create().getSignaturePolicyByUrl(baseUrl + "/policy"), nullValue());
+        verify(0, anyRequestedFor(anyUrl()));
     }
 
     @Test
@@ -99,7 +184,7 @@ class SignaturePolicyProviderFactoryTest {
         Arrays.fill(body, (byte) 'a');
         stubFor(get("/exact").willReturn(ok().withBody(body)));
 
-        assertThat(DSSUtils.toByteArray(signaturePolicyProviderFactory.create().getSignaturePolicyByUrl(baseUrl + "/exact")), is(body));
+        assertThat(download(baseUrl + "/exact"), is(body));
     }
 
     @Test
@@ -112,21 +197,102 @@ class SignaturePolicyProviderFactoryTest {
     @Test
     void getSignaturePolicyByUrl_WhenResponseIsSlowerThanReadTimeout_ReturnsNull() {
         stubFor(get("/slow").willReturn(ok().withBody(POLICY).withFixedDelay(2000)));
-        SignaturePolicyProviderFactory slowFactory = createFactory(List.of(Protocol.HTTP, Protocol.HTTPS), Duration.ofMillis(200));
+        SignaturePolicyProviderFactory slowFactory = createFactory(HTTP_AND_HTTPS, Duration.ofMillis(200), MAX_DOWNLOAD_DURATION);
 
         assertThat(slowFactory.create().getSignaturePolicyByUrl(baseUrl + "/slow"), nullValue());
     }
 
-    private static String writePolicyFile(Path directory) throws IOException {
-        return Files.write(directory.resolve("policy.der"), POLICY).toUri().toString();
+    @Test
+    void getSignaturePolicyByUrl_WhenResponseIsDribbledPastMaxDownloadDuration_ReturnsNullAtBudget() {
+        // Each chunk arrives well within READ_TIMEOUT, so without the budget this would succeed after ~10 s
+        Duration budget = Duration.ofSeconds(1);
+        stubFor(get("/dribble").willReturn(ok().withBody(POLICY).withChunkedDribbleDelay(POLICY.length, 10_000)));
+        SignaturePolicyProviderFactory factory = createFactory(HTTP_AND_HTTPS, READ_TIMEOUT, budget);
+
+        long start = System.nanoTime();
+        DSSDocument document = assertTimeoutPreemptively(Duration.ofSeconds(5),
+                () -> factory.create().getSignaturePolicyByUrl(baseUrl + "/dribble"));
+        Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
+
+        assertThat(document, nullValue());
+        assertThat(elapsed, allOf(greaterThanOrEqualTo(budget), lessThan(budget.plusSeconds(1))));
     }
 
-    private static SignaturePolicyProviderFactory createFactory(List<Protocol> acceptedProtocols, Duration readTimeout) {
+    @ParameterizedTest
+    @ValueSource(ints = {301, 302, 303, 307, 308})
+    void getSignaturePolicyByUrl_WhenRedirectedToHttpUrl_FollowsRedirect(int status) {
+        stubFor(get("/redirect").willReturn(aResponse().withStatus(status).withHeader("Location", baseUrl + "/policy")));
+        stubFor(get("/policy").willReturn(ok().withBody(POLICY)));
+
+        assertThat(download(baseUrl + "/redirect"), is(POLICY));
+        verify(1, getRequestedFor(urlEqualTo("/redirect")));
+        verify(1, getRequestedFor(urlEqualTo("/policy")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {301, 302, 303, 307, 308})
+    void getSignaturePolicyByUrl_WhenRedirectedToFileUrl_ReturnsNull(int status, @TempDir Path tempDir) throws IOException {
+        String fileUrl = writeFile(tempDir, SECRET);
+        stubFor(get("/redirect").willReturn(aResponse().withStatus(status).withHeader("Location", fileUrl)));
+
+        assertThat(signaturePolicyProviderFactory.create().getSignaturePolicyByUrl(baseUrl + "/redirect"), nullValue());
+        verify(1, getRequestedFor(urlEqualTo("/redirect")));
+    }
+
+    @Test
+    void getSignaturePolicyByUrl_WhenRedirectChainEndsAtFileUrl_ReturnsNull(@TempDir Path tempDir) throws IOException {
+        String fileUrl = writeFile(tempDir, SECRET);
+        stubFor(get("/start").willReturn(aResponse().withStatus(302).withHeader("Location", baseUrl + "/middle")));
+        stubFor(get("/middle").willReturn(aResponse().withStatus(302).withHeader("Location", fileUrl)));
+
+        assertThat(signaturePolicyProviderFactory.create().getSignaturePolicyByUrl(baseUrl + "/start"), nullValue());
+        verify(1, getRequestedFor(urlEqualTo("/start")));
+        verify(1, getRequestedFor(urlEqualTo("/middle")));
+    }
+
+    @Test
+    void getSignaturePolicyByUrl_WhenJvmHttpProxyIsConfigured_SendsRequestThroughProxy() {
+        // WireMock acts as the proxy: it receives the absolute-form request for the unresolvable host
+        System.setProperty("http.proxyHost", "127.0.0.1");
+        System.setProperty("http.proxyPort", String.valueOf(wireMock.getPort()));
+        System.setProperty("http.nonProxyHosts", "");
+        stubFor(get("/policy").withHeader("Host", equalTo("policy.invalid")).willReturn(ok().withBody(POLICY)));
+
+        assertThat(download("http://policy.invalid/policy"), is(POLICY));
+    }
+
+    @Test
+    void getSignaturePolicyByUrl_WhenHostMatchesJvmNonProxyHosts_ConnectsDirectly() throws IOException {
+        int deadProxyPort;
+        try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            deadProxyPort = socket.getLocalPort();
+        }
+        System.setProperty("http.proxyHost", "127.0.0.1");
+        System.setProperty("http.proxyPort", String.valueOf(deadProxyPort));
+        System.setProperty("http.nonProxyHosts", "localhost|127.0.0.1");
+        stubFor(get("/policy").willReturn(ok().withBody(POLICY)));
+
+        assertThat(download(baseUrl + "/policy"), is(POLICY));
+    }
+
+    private byte[] download(String url) {
+        DSSDocument document = signaturePolicyProviderFactory.create().getSignaturePolicyByUrl(url);
+        assertThat("no document downloaded from " + url, document, not(nullValue()));
+        return DSSUtils.toByteArray(document);
+    }
+
+    private static String writeFile(Path directory, byte[] content) throws IOException {
+        return Files.write(directory.resolve("policy.der"), content).toUri().toString();
+    }
+
+    private static SignaturePolicyProviderFactory createFactory(List<Protocol> acceptedProtocols, Duration readTimeout,
+                                                                Duration maxDownloadDuration) {
         SignaturePolicyDocumentLoaderProperties properties = new SignaturePolicyDocumentLoaderProperties();
         properties.setAcceptedProtocols(acceptedProtocols);
         properties.setConnectTimeout(Duration.ofSeconds(1));
         properties.setReadTimeout(readTimeout);
         properties.setMaxResponseSize(DataSize.ofBytes(MAX_SIZE));
-        return new SignaturePolicyDocumentLoaderConfiguration().signaturePolicyProviderFactory(properties);
+        properties.setMaxDownloadDuration(maxDownloadDuration);
+        return new SignaturePolicyDocumentLoaderConfiguration().signaturePolicyProviderFactory(properties, WATCHDOG);
     }
 }

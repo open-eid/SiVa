@@ -20,10 +20,12 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.util.unit.DataSize;
 import org.springframework.validation.annotation.Validated;
 
+import java.time.Duration;
+
 @Validated
 @ConfigurationProperties(prefix = "siva.external-resources.signature-policy-document")
 public class SignaturePolicyDocumentLoaderProperties extends ExternalResourceLoaderProperties {
     public SignaturePolicyDocumentLoaderProperties() {
-        super(DataSize.ofMegabytes(4));
+        super(DataSize.ofMegabytes(4), Duration.ofSeconds(30));
     }
 }

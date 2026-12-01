@@ -67,6 +67,7 @@ public class TimeStampTokenValidationServiceValidationTimeTest extends BaseTimeS
 
         validationServiceFake.setSignaturePolicyService(new ConstraintLoadingSignaturePolicyService(policyProperties));
         validationServiceFake.setReportConfigurationProperties(new ReportConfigurationProperties(true));
+        validationServiceFake.setStrictZipContainerHandler(strictZipContainerHandler);
 
         return validationServiceFake;
     }

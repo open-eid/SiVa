@@ -22,10 +22,13 @@ import ee.openeid.siva.validation.document.report.Reports;
 import ee.openeid.siva.validation.exception.DocumentRequirementsException;
 import ee.openeid.siva.validation.exception.MalformedDocumentException;
 import ee.openeid.siva.validation.exception.ValidationServiceException;
+import ee.openeid.siva.validation.security.StrictZipContainerHandler;
+import ee.openeid.siva.validation.security.zip.ZipStructure;
 import ee.openeid.siva.validation.service.ValidationService;
 import ee.openeid.siva.validation.service.signature.policy.ConstraintLoadingSignaturePolicyService;
 import ee.openeid.siva.validation.service.signature.policy.InvalidPolicyException;
 import ee.openeid.siva.validation.service.signature.policy.properties.ConstraintDefinedPolicy;
+import ee.openeid.siva.validation.util.ArrayByteSequence;
 import ee.openeid.tsl.configuration.AlwaysFailingCRLSource;
 import ee.openeid.tsl.configuration.AlwaysFailingOCSPSource;
 import ee.openeid.validation.service.timestamptoken.util.TimestampNotGrantedValidationUtils;
@@ -47,13 +50,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
 import java.security.Security;
 import java.util.Date;
 import java.util.Optional;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 
 import static eu.europa.esig.dss.asic.common.ASiCUtils.META_INF_FOLDER;
 import static eu.europa.esig.dss.asic.common.ASiCUtils.MIME_TYPE;
@@ -77,6 +76,7 @@ public class TimeStampTokenValidationService implements ValidationService {
     private ConstraintLoadingSignaturePolicyService signaturePolicyService;
     private TrustedListsCertificateSource trustedListsCertificateSource;
     private ReportConfigurationProperties reportConfigurationProperties;
+    private StrictZipContainerHandler strictZipContainerHandler;
 
 
     @Override
@@ -148,48 +148,50 @@ public class TimeStampTokenValidationService implements ValidationService {
 
     private String validateContainerAndGetDatafileName(ValidationDocument validationDocument) {
         String dataFileName = null;
+        long dataFileCount = 0;
+        long timeStampCount = 0;
 
-        try (ZipInputStream zipStream = new ZipInputStream(new ByteArrayInputStream(validationDocument.getBytes()))) {
-            long dataFileCount = 0;
-            long timeStampCount = 0;
+        for (ZipStructure.Entry entry : scan(validationDocument).entries()) {
+            String n = entry.name();
 
-            ZipEntry entry;
-            while ((entry = zipStream.getNextEntry()) != null) {
-                String n = entry.getName();
-
-                if (META_INF_FOLDER.equals(n)) {
-                    continue;
-                }
-
-                if (n.startsWith(META_INF_FOLDER)) {
-                    if (n.toUpperCase().endsWith(TIMESTAMP_FILE)) {
-                        if (++timeStampCount > 1) {
-                            throw new DocumentRequirementsException();
-                        }
-                    } else if (StringUtils.equalsAny(
-                        getFileFromFullPath(n.toUpperCase()),
-                        SIGNATURE_FILE_EXTENSION_P7S,
-                        SIGNATURE_FILE_EXTENSION_XML,
-                        EVIDENCE_RECORD_FILE_EXTENSION_ERS,
-                        EVIDENCE_RECORD_FILE_EXTENSION_XML
-                    )) {
-                        throw new DocumentRequirementsException();
-                    }
-                } else if (!n.endsWith(MIME_TYPE)) {
-                    if (++dataFileCount > 1) {
-                        throw new DocumentRequirementsException();
-                    }
-                    dataFileName = n;
-                }
+            if (META_INF_FOLDER.equals(n)) {
+                continue;
             }
 
-            if (dataFileCount == 0 || timeStampCount == 0) {
-                throw new DocumentRequirementsException();
+            if (n.startsWith(META_INF_FOLDER)) {
+                if (n.toUpperCase().endsWith(TIMESTAMP_FILE)) {
+                    if (++timeStampCount > 1) {
+                        throw new DocumentRequirementsException();
+                    }
+                } else if (StringUtils.equalsAny(
+                    getFileFromFullPath(n.toUpperCase()),
+                    SIGNATURE_FILE_EXTENSION_P7S,
+                    SIGNATURE_FILE_EXTENSION_XML,
+                    EVIDENCE_RECORD_FILE_EXTENSION_ERS,
+                    EVIDENCE_RECORD_FILE_EXTENSION_XML
+                )) {
+                    throw new DocumentRequirementsException();
+                }
+            } else if (!n.endsWith(MIME_TYPE)) {
+                if (++dataFileCount > 1) {
+                    throw new DocumentRequirementsException();
+                }
+                dataFileName = n;
             }
-        } catch (IOException e) {
-            throw new MalformedDocumentException(e);
+        }
+
+        if (dataFileCount == 0 || timeStampCount == 0) {
+            throw new DocumentRequirementsException();
         }
         return dataFileName;
+    }
+
+    private ZipStructure scan(ValidationDocument validationDocument) {
+        try {
+            return strictZipContainerHandler.scanArchive(new ArrayByteSequence(validationDocument.getBytes()));
+        } catch (DSSException e) {
+            throw new MalformedDocumentException(e);
+        }
     }
 
     private static String getFileFromFullPath(String path) {
@@ -211,6 +213,11 @@ public class TimeStampTokenValidationService implements ValidationService {
     @Autowired
     public void setReportConfigurationProperties(ReportConfigurationProperties reportConfigurationProperties) {
         this.reportConfigurationProperties = reportConfigurationProperties;
+    }
+
+    @Autowired
+    public void setStrictZipContainerHandler(StrictZipContainerHandler strictZipContainerHandler) {
+        this.strictZipContainerHandler = strictZipContainerHandler;
     }
 
 }

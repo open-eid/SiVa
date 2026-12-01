@@ -17,7 +17,9 @@
 package ee.openeid.validation.service.timestamptoken;
 
 import ee.openeid.siva.validation.configuration.ReportConfigurationProperties;
+import ee.openeid.siva.validation.configuration.ZipContainerHandlerConfiguration;
 import ee.openeid.siva.validation.document.ValidationDocument;
+import ee.openeid.siva.validation.security.StrictZipContainerHandler;
 import ee.openeid.siva.validation.service.signature.policy.ConstraintLoadingSignaturePolicyService;
 import ee.openeid.tsl.TSLLoader;
 import ee.openeid.tsl.TSLRefresher;
@@ -41,6 +43,9 @@ abstract class BaseTimeStampTokenValidationServiceTest {
     @Autowired
     TrustedListsCertificateSource trustedListsCertificateSource;
 
+    @Autowired
+    StrictZipContainerHandler strictZipContainerHandler;
+
     @BeforeEach
     void setUp() {
         validationService = new TimeStampTokenValidationService();
@@ -50,6 +55,7 @@ abstract class BaseTimeStampTokenValidationServiceTest {
         validationService.setTrustedListsCertificateSource(trustedListsCertificateSource);
         ReportConfigurationProperties reportConfigurationProperties = new ReportConfigurationProperties(true);
         validationService.setReportConfigurationProperties(reportConfigurationProperties);
+        validationService.setStrictZipContainerHandler(strictZipContainerHandler);
     }
 
     static ValidationDocument buildValidationDocument(String testFile) {
@@ -58,7 +64,8 @@ abstract class BaseTimeStampTokenValidationServiceTest {
 
     @Import({
             TSLLoaderConfiguration.class,
-            GenericValidationServiceConfiguration.class
+            GenericValidationServiceConfiguration.class,
+            ZipContainerHandlerConfiguration.class
     })
     public static class TestConfiguration {
 

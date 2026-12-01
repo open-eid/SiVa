@@ -19,6 +19,7 @@ package ee.openeid.validation.service.generic;
 import ee.openeid.siva.validation.configuration.AIALoaderConfiguration;
 import ee.openeid.siva.validation.configuration.ReportConfigurationProperties;
 import ee.openeid.siva.validation.configuration.SignaturePolicyDocumentLoaderConfiguration;
+import ee.openeid.siva.validation.configuration.ZipContainerHandlerConfiguration;
 import ee.openeid.siva.validation.document.ValidationDocument;
 import ee.openeid.siva.validation.document.builder.DummyValidationDocumentBuilder;
 import ee.openeid.siva.validation.service.signature.policy.ConstraintLoadingSignaturePolicyService;
@@ -98,7 +99,8 @@ abstract class GenericValidationServiceTestBase {
             TLevelSignatureFilterProperties.class,
 
             TSLLoaderConfiguration.class,
-            GenericValidationServiceConfiguration.class
+            GenericValidationServiceConfiguration.class,
+            ZipContainerHandlerConfiguration.class
     })
     public static class TestConfiguration {
 

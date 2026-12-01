@@ -16,6 +16,11 @@
 
 package ee.openeid.validation.service.generic.validator.container;
 
+import ee.openeid.siva.validation.configuration.ZipContainerLimitProperties;
+import ee.openeid.siva.validation.security.StrictZipContainerHandler;
+import ee.openeid.siva.validation.security.zip.TestZipBuilder;
+import ee.openeid.siva.validation.security.zip.ZipStructure;
+import ee.openeid.siva.validation.util.ArrayByteSequence;
 import ee.openeid.validation.service.generic.helper.TestXmlDetailUtils;
 import eu.europa.esig.dss.diagnostic.jaxb.XmlContainerInfo;
 import eu.europa.esig.dss.diagnostic.jaxb.XmlDiagnosticData;
@@ -24,110 +29,110 @@ import eu.europa.esig.dss.simplereport.jaxb.XmlMessage;
 import eu.europa.esig.dss.simplereport.jaxb.XmlSignature;
 import eu.europa.esig.dss.simplereport.jaxb.XmlSimpleReport;
 import eu.europa.esig.dss.validation.reports.Reports;
-import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
-import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
-import java.util.zip.ZipEntry;
+
+import static ee.openeid.siva.validation.security.zip.StrictZipTestArchives.ascii;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 
 class AsicContainerDataFileSizeValidatorTest {
 
-    @ParameterizedTest
-    @MethodSource("listsOfDataFiles")
-    void testEntryIsNeverReadIfNotDataFile(List<String> dataFiles) throws IOException {
-        List<XmlMessage> signatureWarnings = new ArrayList<>();
-        AsicContainerDataFileSizeValidator validator = createValidatorFor(dataFiles, Map.of("123", signatureWarnings));
-        ZipEntry nonDataFileEntry = createZipEntryMockWithName("non-datafile");
-        InputStream entryStream = Mockito.mock(InputStream.class);
-
-        validator.validate(nonDataFileEntry, entryStream);
-
-        Assertions.assertEquals(List.of(), signatureWarnings);
-        assertOnlyZipEntryGetNameCalled(nonDataFileEntry);
-        Mockito.verifyNoInteractions(entryStream);
-    }
-
-    private static Stream<List<String>> listsOfDataFiles() {
-        return Stream.of(
-                List.of(),
-                List.of("data-file"),
-                List.of("data-file-1", "data-file-2", "data-file-3")
-        );
-    }
+    private static final StrictZipContainerHandler HANDLER =
+            new StrictZipContainerHandler(new ZipContainerLimitProperties());
 
     @ParameterizedTest
-    @ValueSource(ints = {0, 1, 2, 5, 10})
-    void testWarningsOfEmptyDataFilesAreAddedToAllSignatures(int signatureCount) throws IOException {
-        Map<String, byte[]> dataFileMappings = new LinkedHashMap<>();
-        dataFileMappings.put("data-file-1", new byte[] {0});
-        dataFileMappings.put("empty-data-file-2", new byte[0]);
-        dataFileMappings.put("data-file-3", new byte[] {1, 2, 3});
-        dataFileMappings.put("empty-data-file-4", new byte[0]);
-        dataFileMappings.put("data-file-5", new byte[] {0x7F, (byte) 0xFF, (byte) 0x80, (byte) 0x8F, 0x00});
-        Map<String, List<XmlMessage>> signatureMappings = new LinkedHashMap<>();
+    @ValueSource(ints = {1, 2, 5})
+    void emptyDataFilesAreWarnedAboutOnEverySignatureInStoredOrder(int signatureCount) {
+        TestZipBuilder zip = new TestZipBuilder();
+        zip.stored("mimetype", ascii("application/vnd.etsi.asic-e+zip"));
+        zip.stored("data-file-1", ascii("content"));
+        zip.stored("empty-data-file-2", new byte[0]);
+        zip.deflated("data-file-3", ascii("other content, other content, other content"));
+        zip.deflated("empty-data-file-4", new byte[0]);
+        zip.stored("META-INF/empty-entry-that-is-no-data-file", new byte[0]);
+        Map<String, List<XmlMessage>> warningsBySignatureId = new LinkedHashMap<>();
         for (int i = 0; i < signatureCount; ++i) {
-            signatureMappings.put("signature-with-id-" + i, new ArrayList<>());
+            warningsBySignatureId.put("signature-with-id-" + i, new ArrayList<>());
         }
-        List<String> dataFiles = new ArrayList<>(dataFileMappings.keySet());
-        AsicContainerDataFileSizeValidator validator = createValidatorFor(dataFiles, signatureMappings);
+        List<String> dataFiles = List.of("empty-data-file-4", "data-file-3", "empty-data-file-2", "data-file-1");
 
-        for (int df = 0; df < dataFiles.size(); ++df) {
-            String dataFileName = dataFiles.get(df);
-            ZipEntry zipEntry = createZipEntryMockWithName(dataFileName);
-            List<XmlMessage> expectedWarnings = dataFileMappings.entrySet().stream()
-                    .limit(df + 1L) // Consider warnings only up to the current datafile
-                    .filter(dataFileEntry -> dataFileEntry.getValue().length == 0)
-                    .map(dataFileEntry -> String.format("Data file '%s' is empty", dataFileEntry.getKey()))
-                    .map(message -> TestXmlDetailUtils.createMessage(null, message))
-                    .collect(Collectors.toList());
+        createValidatorFor(dataFiles, warningsBySignatureId, zip).validate();
 
-            try (InputStream entryStream = new ByteArrayInputStream(dataFileMappings.get(dataFileName))) {
-                validator.validate(zipEntry, entryStream);
-            }
-
-            assertOnlyZipEntryGetNameCalled(zipEntry);
-            for (Map.Entry<String, List<XmlMessage>> signatureEntry : signatureMappings.entrySet()) {
-                TestXmlDetailUtils.assertEquals(expectedWarnings, signatureEntry.getValue());
-            }
-        }
-
-        for (Map.Entry<String, List<XmlMessage>> signatureEntry : signatureMappings.entrySet()) {
+        for (List<XmlMessage> signatureWarnings : warningsBySignatureId.values()) {
             TestXmlDetailUtils.assertEquals(
-                    TestXmlDetailUtils.createMessageList(
-                            TestXmlDetailUtils.createMessage(null, "Data file 'empty-data-file-2' is empty"),
-                            TestXmlDetailUtils.createMessage(null, "Data file 'empty-data-file-4' is empty")
+                    TestXmlDetailUtils.createMessageListWithNullKeys(
+                            "Data file 'empty-data-file-2' is empty",
+                            "Data file 'empty-data-file-4' is empty"
                     ),
-                    signatureEntry.getValue()
+                    signatureWarnings
             );
         }
     }
 
     @Test
-    void testWarningOfEmptyDataFileIsAppendedToExistingWarnings() throws IOException {
+    void emptyDataFilesAreWarnedAboutInStoredOrderWhenTheCentralDirectoryListsThemDifferently() {
+        TestZipBuilder zip = new TestZipBuilder();
+        TestZipBuilder.Entry first = zip.stored("empty-data-file-1", new byte[0]);
+        TestZipBuilder.Entry second = zip.stored("empty-data-file-2", new byte[0]);
+        zip.centralOrder(second, first);
+        List<XmlMessage> signatureWarnings = new ArrayList<>();
+
+        createValidatorFor(
+                List.of("empty-data-file-1", "empty-data-file-2"), Map.of("signature-with-id-0", signatureWarnings), zip
+        ).validate();
+
+        TestXmlDetailUtils.assertEquals(
+                TestXmlDetailUtils.createMessageListWithNullKeys(
+                        "Data file 'empty-data-file-1' is empty",
+                        "Data file 'empty-data-file-2' is empty"
+                ),
+                signatureWarnings
+        );
+    }
+
+    @Test
+    void reportWithoutSignaturesIsLeftUntouched() {
+        TestZipBuilder zip = new TestZipBuilder();
+        zip.stored("empty-data-file", new byte[0]);
+        AsicContainerDataFileSizeValidator validator = createValidatorFor(List.of("empty-data-file"), Map.of(), zip);
+
+        assertDoesNotThrow(validator::validate);
+    }
+
+    @Test
+    void containerWithoutEmptyDataFileAddsNoWarning() {
+        TestZipBuilder zip = new TestZipBuilder();
+        zip.stored("data-file-1", ascii("content"));
+        zip.stored("empty-entry-that-is-no-data-file", new byte[0]);
+        Map<String, List<XmlMessage>> warningsBySignatureId = new LinkedHashMap<>();
+        warningsBySignatureId.put("signature-with-id-0", new ArrayList<>());
+        warningsBySignatureId.put("signature-with-id-1", new ArrayList<>());
+
+        createValidatorFor(List.of("data-file-1"), warningsBySignatureId, zip).validate();
+
+        for (List<XmlMessage> signatureWarnings : warningsBySignatureId.values()) {
+            TestXmlDetailUtils.assertEquals(List.of(), signatureWarnings);
+        }
+    }
+
+    @Test
+    void warningOfEmptyDataFileIsAppendedToExistingWarnings() {
+        TestZipBuilder zip = new TestZipBuilder();
+        zip.stored("data-file", new byte[0]);
         List<XmlMessage> signatureWarnings = TestXmlDetailUtils.createMessageList(
                 TestXmlDetailUtils.createMessage("Key 1", "Existing warning 1"),
                 TestXmlDetailUtils.createMessage("Key 2", "Existing warning 2")
         );
-        AsicContainerDataFileSizeValidator validator = createValidatorFor(List.of("data-file"), Map.of("123", signatureWarnings));
-        ZipEntry dataFileEntry = createZipEntryMockWithName("data-file");
 
-        try (InputStream entryStream = new ByteArrayInputStream(new byte[0])) {
-            validator.validate(dataFileEntry, entryStream);
-        }
+        createValidatorFor(List.of("data-file"), Map.of("123", signatureWarnings), zip).validate();
 
-        assertOnlyZipEntryGetNameCalled(dataFileEntry);
         TestXmlDetailUtils.assertEquals(
                 TestXmlDetailUtils.createMessageList(
                         TestXmlDetailUtils.createMessage("Key 1", "Existing warning 1"),
@@ -138,7 +143,9 @@ class AsicContainerDataFileSizeValidatorTest {
         );
     }
 
-    private static AsicContainerDataFileSizeValidator createValidatorFor(List<String> dataFilesNames, Map<String, List<XmlMessage>> mappingsOfSignatureIdToWarningList) {
+    private static AsicContainerDataFileSizeValidator createValidatorFor(
+            List<String> dataFilesNames, Map<String, List<XmlMessage>> mappingsOfSignatureIdToWarningList, TestZipBuilder zip
+    ) {
         XmlDiagnosticData diagnosticData = new XmlDiagnosticData();
         XmlContainerInfo containerInfo = new XmlContainerInfo();
         containerInfo.getContentFiles().addAll(dataFilesNames);
@@ -156,18 +163,8 @@ class AsicContainerDataFileSizeValidatorTest {
         });
 
         Reports validationReports = new Reports(diagnosticData, null, simpleReport, null);
-        return new AsicContainerDataFileSizeValidator(validationReports);
-    }
-
-    private static ZipEntry createZipEntryMockWithName(String name) {
-        ZipEntry zipEntryMock = Mockito.mock(ZipEntry.class);
-        Mockito.doReturn(name).when(zipEntryMock).getName();
-        return zipEntryMock;
-    }
-
-    private static void assertOnlyZipEntryGetNameCalled(ZipEntry zipEntryMock) {
-        Mockito.verify(zipEntryMock, Mockito.atLeastOnce()).getName();
-        Mockito.verifyNoMoreInteractions(zipEntryMock);
+        ZipStructure zipStructure = HANDLER.scanArchive(new ArrayByteSequence(zip.build()));
+        return new AsicContainerDataFileSizeValidator(validationReports, zipStructure);
     }
 
 }

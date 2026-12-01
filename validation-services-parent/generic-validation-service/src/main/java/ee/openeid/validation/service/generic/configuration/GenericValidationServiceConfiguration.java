@@ -16,7 +16,9 @@
 
 package ee.openeid.validation.service.generic.configuration;
 
+import ee.openeid.siva.validation.security.StrictZipContainerHandler;
 import ee.openeid.siva.validation.service.signature.policy.ConstraintLoadingSignaturePolicyService;
+import ee.openeid.siva.validation.util.ArrayByteSequence;
 import ee.openeid.siva.validation.util.DistinguishedNameUtil;
 import ee.openeid.tsl.annotation.LoadableTsl;
 import ee.openeid.tsl.configuration.AlwaysFailingOCSPSource;
@@ -25,7 +27,6 @@ import ee.openeid.validation.service.generic.configuration.properties.TLevelSign
 import ee.openeid.validation.service.generic.validator.container.AsicContainerDataFileSizeValidator;
 import ee.openeid.validation.service.generic.validator.container.ContainerValidator;
 import ee.openeid.validation.service.generic.validator.container.ContainerValidatorFactory;
-import ee.openeid.validation.service.generic.validator.container.ZipBasedContainerValidator;
 import ee.openeid.validation.service.generic.validator.filter.AllowedCountriesFilter;
 import ee.openeid.validation.service.generic.validator.filter.CountryFilter;
 import ee.openeid.validation.service.generic.validator.filter.NotAllowedCountriesFilter;
@@ -74,9 +75,10 @@ public class GenericValidationServiceConfiguration {
     }
 
     @Bean
-    public ContainerValidatorFactory containerValidatorFactory() {
+    public ContainerValidatorFactory containerValidatorFactory(StrictZipContainerHandler strictZipContainerHandler) {
         return (validationReports, validationDocument) -> isAsicContainer(validationReports)
-                ? new ZipBasedContainerValidator(validationDocument, new AsicContainerDataFileSizeValidator(validationReports))
+                ? new AsicContainerDataFileSizeValidator(validationReports,
+                        strictZipContainerHandler.scanArchive(new ArrayByteSequence(validationDocument.getBytes())))
                 : ContainerValidator.NO_OP_INSTANCE;
     }
 

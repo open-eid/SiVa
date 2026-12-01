@@ -16,6 +16,7 @@
 
 package ee.openeid.validation.service.generic.validator.container;
 
+import ee.openeid.siva.validation.security.zip.ZipStructure;
 import ee.openeid.validation.service.generic.validator.report.DssSimpleReportWrapper;
 import eu.europa.esig.dss.diagnostic.DiagnosticData;
 import eu.europa.esig.dss.diagnostic.jaxb.XmlContainerInfo;
@@ -23,78 +24,51 @@ import eu.europa.esig.dss.simplereport.SimpleReport;
 import eu.europa.esig.dss.validation.reports.Reports;
 import lombok.NonNull;
 
-import java.io.IOException;
-import java.io.InputStream;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
-import java.util.zip.ZipEntry;
 
 import static ee.openeid.validation.service.generic.validator.report.DssSimpleReportWrapper.createXmlMessage;
 
-/**
- * An implementation of {@link ZipBasedContainerValidator.EntryValidator} for validating that datafiles in an ASiC
- * container are not empty.
- *
- * The validator requires an instance of {@link Reports} to work, where it extracts the list of datafiles names
- * ({@link Reports#getDiagnosticData()}, {@link DiagnosticData#getContainerInfo()}, {@link XmlContainerInfo#getContentFiles()})
- * to validate.
- * Each time {@link #validate(ZipEntry, InputStream)} is called, the entry is checked against the list of previously
- * obtained datafiles names.
- * In case the entry is a datafile, at least one byte is tried to read from its input stream. In case the entry is
- * empty (no bytes to read from its stream), a warning is added to each signature present in the instance of
- * {@link SimpleReport} obtained from the original {@link Reports} ({@link Reports#getSimpleReport()}).
- */
-public class AsicContainerDataFileSizeValidator implements ZipBasedContainerValidator.EntryValidator {
+public class AsicContainerDataFileSizeValidator implements ContainerValidator {
 
     private final SimpleReport simpleReport;
     private final List<String> signatureIds;
-    private final List<String> dataFiles;
+    private final List<String> emptyDataFiles;
 
-    /**
-     * Constructs an instance of {@link AsicContainerDataFileSizeValidator}.
-     *
-     * @param validationReports where to obtain the list of datafiles and the {@link SimpleReport} from
-     */
-    public AsicContainerDataFileSizeValidator(@NonNull Reports validationReports) {
+    public AsicContainerDataFileSizeValidator(@NonNull Reports validationReports, @NonNull ZipStructure zipStructure) {
         simpleReport = validationReports.getSimpleReport();
         signatureIds = Optional
                 .ofNullable(simpleReport)
                 .map(SimpleReport::getSignatureIdList)
                 .orElseGet(Collections::emptyList);
-        dataFiles = Optional
+        List<String> dataFiles = Optional
                 .ofNullable(validationReports.getDiagnosticData())
                 .map(DiagnosticData::getContainerInfo)
                 .map(XmlContainerInfo::getContentFiles)
                 .orElseGet(Collections::emptyList);
+        emptyDataFiles = zipStructure.entries().stream()
+                .filter(entry -> entry.uncompressedSize() == 0)
+                .map(ZipStructure.Entry::name)
+                .filter(dataFiles::contains)
+                .toList();
     }
 
-    /**
-     * In case the name of the specified entry is in the list of the names of datafiles of the container to validate,
-     * tries to read at least one byte from the input stream of the specified entry. If the entry is empty, adds a warning
-     * to each signature in the {@link SimpleReport} obtained from the original {@link Reports}.
-     *
-     * @param entry an instance of {@link ZipEntry} that represents the container entry to validate
-     * @param entryInputStream an instance of {@link InputStream} where this entry's bytes can be read from
-     * @throws IOException if reading this entry's input stream fails
-     */
     @Override
-    public void validate(@NonNull ZipEntry entry, @NonNull InputStream entryInputStream) throws IOException {
-        if (simpleReport != null && dataFiles.contains(entry.getName()) && isEmpty(entryInputStream)) {
-            final DssSimpleReportWrapper dssSimpleReportWrapper = new DssSimpleReportWrapper(simpleReport);
-            final String emptyDataFileWarning = String.format("Data file '%s' is empty", entry.getName());
-
-            signatureIds.forEach(signatureId -> Optional
-                    .ofNullable(dssSimpleReportWrapper.getSignatureAdESValidationXmlDetails(signatureId))
-                    .ifPresent(details -> details.getWarning().add(createXmlMessage(emptyDataFileWarning)))
-            );
+    public void validate() {
+        if (simpleReport != null) {
+            emptyDataFiles.forEach(this::addEmptyDataFileWarning);
         }
     }
 
-    private static boolean isEmpty(InputStream inputStream) throws IOException {
-        // In case the stream returns -1 when trying to read the first byte of the entry,
-        //  then the size of this entry is less than 1 byte, and thus the entry is empty.
-        return (inputStream.read() < 0);
+    private void addEmptyDataFileWarning(String dataFileName) {
+        final DssSimpleReportWrapper dssSimpleReportWrapper = new DssSimpleReportWrapper(simpleReport);
+        final String emptyDataFileWarning = String.format("Data file '%s' is empty", dataFileName);
+
+        signatureIds.forEach(signatureId -> Optional
+                .ofNullable(dssSimpleReportWrapper.getSignatureAdESValidationXmlDetails(signatureId))
+                .ifPresent(details -> details.getWarning().add(createXmlMessage(emptyDataFileWarning)))
+        );
     }
 
 }

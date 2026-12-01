@@ -41,8 +41,8 @@ public class StrictZipContainerHandler implements ZipContainerHandler {
     private static final String UNSUPPORTED_DOCUMENT_KIND = "unsupported document kind";
     private static final String ARCHIVE_COULD_NOT_BE_READ = "archive could not be read";
 
-    private static final long MAX_ARCHIVE_COMPRESSION_RATIO = Long.MAX_VALUE / Integer.MAX_VALUE;
-    private static final long MAX_ENTRY_DECOMPRESSION_LIMIT = Integer.MAX_VALUE - 8;
+    public static final long MAX_ARCHIVE_COMPRESSION_RATIO = Long.MAX_VALUE / Integer.MAX_VALUE;
+    public static final long MAX_ENTRY_DECOMPRESSION_LIMIT = Integer.MAX_VALUE - 8;
 
     private final int maxAllowedEntries;
     private final long archiveThreshold;

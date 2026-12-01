@@ -627,6 +627,23 @@ GET https://<server url>/monitoring/prometheus
 
 As a response, default plain text is returned in [Prometheus exposition format](https://prometheus.io/docs/instrumenting/exposition_formats/). 
 
+## Changes in API compared to V3 v3.11.2
+
+### Changes in validating ZIP-based containers
+
+SiVa accepts a ZIP-based container only if its ZIP structure can be read in one way.
+A container that different ZIP readers could interpret differently, or that exceeds a configured resource limit, is answered with HTTP 400 and the error `Document malformed or not matching documentType` (key `document`) instead of a validation report.
+This applies to `/validate` for every container type, and also when such a container
+
+- received a validation report or an internal error (HTTP 500) before,
+- is the data file of a time-stamped or signed ASiC-S container.
+
+A document that is sent with an `.asics`, `.scs` or `.zip` file name and is not a ZIP file is answered with the same error.
+Such a document was validated by its content before.
+
+Containers that pass the check are validated as before.
+The resource limits are described in the [deployment guide](deployment_guide.md#zip-container-limits).
+
 ## Changes in API compared to V3 v3.10.3
 
 ### Changes in validation request for hashcode (non-breaking additions to protocol)

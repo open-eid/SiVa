@@ -599,6 +599,40 @@ siva.externalResources.aia.maxDownloadDuration=20s
     Redirects of signature policy document downloads were followed only to the same protocol; they are now followed to any listed protocol (for example from HTTP to HTTPS), at most 5 times.
     A download that takes longer than `maxDownloadDuration` is aborted; earlier a slow download had no limit on its total time.
 
+### ZIP container limits
+
+SiVa checks the ZIP structure of every ZIP-based container before validating it, and limits how many entries a container may have and how much data it may unpack to.
+The limits apply to every ZIP that is read during `/validate`: the uploaded container of any type and a ZIP that is the data file of an ASiC-S container.
+A container over a limit is answered with HTTP 400 and the error `Document malformed or not matching documentType`.
+The check cannot be turned off.
+
+| Property | Description |
+| -------- | ----------- |
+| **siva.zipContainer.maxAllowedEntries** | Largest number of entries in one ZIP. Accepted values: 1 and above. <ul><li>Default: **1000**</li></ul> |
+| **siva.zipContainer.archiveThreshold** | Unpacked size of all entries together up to which a ZIP is accepted whatever its compression ratio. Accepted values: 0 and above. <ul><li>Default: **1MB**</li></ul> |
+| **siva.zipContainer.maxArchiveCompressionRatio** | Above the threshold, the largest ratio of the unpacked size of all entries to the size of the ZIP. Accepted values: 1 to 4294967298, the largest ratio that can be applied to a ZIP of 2 GB. <ul><li>Default: **100**</li></ul> |
+| **siva.zipContainer.archiveDecompressionLimit** | Largest unpacked size of all entries together. Accepted values: 1B and above. <ul><li>Default: **100MB**</li></ul> |
+| **siva.zipContainer.entryThreshold** | Unpacked size up to which one entry is accepted whatever its compression ratio. Accepted values: 0 and above. <ul><li>Default: **1MB**</li></ul> |
+| **siva.zipContainer.maxEntryCompressionRatio** | Above the threshold, the largest ratio of the unpacked size of one entry to its compressed size. Accepted values: 1 and above. <ul><li>Default: **100**</li></ul> |
+| **siva.zipContainer.entryDecompressionLimit** | Largest unpacked size of one entry. Accepted values: 1B to 2147483639B, the largest amount of data SiVa can hold for one entry. <ul><li>Default: **100MB**</li></ul> |
+
+The allowed unpacked size of a ZIP archive is `min(max(archiveThreshold, size of the ZIP archive * maxArchiveCompressionRatio), archiveDecompressionLimit)`.
+The allowed unpacked size of each ZIP entry is `min(max(entryThreshold, compressed size of the entry * maxEntryCompressionRatio), entryDecompressionLimit)`.
+A threshold may be above its decompression limit; the decompression limit then decides alone.
+
+Example that raises the two decompression limits:
+```text
+siva.zipContainer.archiveDecompressionLimit=200MB
+siva.zipContainer.entryDecompressionLimit=200MB
+```
+
+!!! note
+    Sizes take a whole number with an upper-case unit `B`, `KB`, `MB` or `GB` (for example `512KB`); 1MB is 1048576 bytes.
+    A value without a unit is read as bytes.
+    A value outside the accepted range, or one that cannot be read as a number or a size, stops the start-up of SiVa.
+    The error names the setting.
+    A setting with an empty value keeps its default.
+
 ## Demo webapp parameters
 
 * Linking to SiVa webapp

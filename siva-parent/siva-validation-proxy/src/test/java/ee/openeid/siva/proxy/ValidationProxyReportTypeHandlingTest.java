@@ -19,16 +19,19 @@ package ee.openeid.siva.proxy;
 import ee.openeid.siva.proxy.document.ProxyDocument;
 import ee.openeid.siva.proxy.document.ReportType;
 import ee.openeid.siva.proxy.validation.ZipMimetypeValidator;
+import ee.openeid.siva.validation.configuration.ZipContainerLimitProperties;
 import ee.openeid.siva.validation.document.report.DetailedReport;
 import ee.openeid.siva.validation.document.report.DiagnosticReport;
 import ee.openeid.siva.validation.document.report.Reports;
 import ee.openeid.siva.validation.document.report.SimpleReport;
+import ee.openeid.siva.validation.security.StrictZipContainerHandler;
 import ee.openeid.siva.validation.service.ValidationService;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationContext;
 
@@ -56,6 +59,10 @@ class ValidationProxyReportTypeHandlingTest {
 
     @Mock
     private ZipMimetypeValidator zipMimetypeValidator;
+
+    @Spy
+    private StrictZipContainerHandler strictZipContainerHandler =
+            new StrictZipContainerHandler(new ZipContainerLimitProperties());
 
     @Mock
     private SimpleReport simpleReport;

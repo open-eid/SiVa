@@ -28,14 +28,15 @@ import ee.openeid.siva.validation.document.report.ValidationConclusion;
 import ee.openeid.siva.validation.document.report.ValidationWarning;
 import ee.openeid.siva.validation.document.report.Warning;
 import ee.openeid.siva.validation.exception.MalformedDocumentException;
+import ee.openeid.siva.validation.security.StrictZipContainerHandler;
+import ee.openeid.siva.validation.security.zip.ZipEntryContent;
+import ee.openeid.siva.validation.security.zip.ZipStructure;
 import ee.openeid.siva.validation.service.ValidationService;
+import ee.openeid.siva.validation.util.ArrayByteSequence;
 import ee.openeid.validation.service.timemark.report.DDOCContainerValidationReportBuilder;
 import ee.openeid.validation.service.timestamptoken.TimeStampTokenValidationService;
-import eu.europa.esig.dss.asic.common.ZipUtils;
-import eu.europa.esig.dss.model.DSSDocument;
 import eu.europa.esig.dss.model.DSSException;
 import eu.europa.esig.dss.model.InMemoryDocument;
-import eu.europa.esig.dss.spi.exception.IllegalInputException;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.io.FilenameUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -44,9 +45,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -54,8 +53,6 @@ import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Objects;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 
 import static ee.openeid.siva.validation.constant.AsicContainerConstants.ASICS_MIME_TYPE;
 import static ee.openeid.siva.validation.document.report.builder.ReportBuilderUtils.WARNING_MSG_DATAFILE_NOT_COVERED_BY_TS;
@@ -77,14 +74,17 @@ public class ContainerValidationProxy extends ValidationProxy {
     private static final String DOCUMENT_FORMAT_NOT_RECOGNIZED = "Document format not recognized/handled";
 
     private final ZipMimetypeValidator zipMimetypeValidator;
+    private final StrictZipContainerHandler strictZipContainerHandler;
 
     @Autowired
     public ContainerValidationProxy(StatisticsService statisticsService,
                                     ApplicationContext applicationContext,
                                     Environment environment,
-                                    ZipMimetypeValidator zipMimetypeValidator) {
+                                    ZipMimetypeValidator zipMimetypeValidator,
+                                    StrictZipContainerHandler strictZipContainerHandler) {
         super(statisticsService, applicationContext, environment);
         this.zipMimetypeValidator = zipMimetypeValidator;
+        this.strictZipContainerHandler = strictZipContainerHandler;
     }
 
     @Override
@@ -209,33 +209,19 @@ public class ContainerValidationProxy extends ValidationProxy {
     }
 
     private InMemoryDocument getDataFile(byte[] proxyDocument) {
-        try (ZipInputStream zipStream = new ZipInputStream(new ByteArrayInputStream(proxyDocument))) {
-            ZipEntry entry;
-            while ((entry = zipStream.getNextEntry()) != null) {
-                if (!entry.getName().startsWith(META_INF_FOLDER) && !entry.getName().equalsIgnoreCase(MIME_TYPE)) {
-                    return new InMemoryDocument(zipStream, entry.getName());
-                }
-            }
-        } catch (IOException e) {
-            throw new RuntimeException(e);
-        }
-        throw new IllegalArgumentException("Invalid document");
+        ZipStructure.Entry dataFile = scan(proxyDocument).entries().stream()
+                .filter(ContainerValidationProxy::isDataFile)
+                .findFirst()
+                .orElseThrow(() -> new MalformedDocumentException(new IllegalArgumentException("Invalid document")));
+        return new InMemoryDocument(readContent(proxyDocument, dataFile), dataFile.name());
     }
 
     private String decideAsicsValidatorService(byte[] document, String extension) {
-        DSSDocument dssDocument = new InMemoryDocument(document);
-        List<DSSDocument> containerContent;
-        try {
-            containerContent = ZipUtils.getInstance().extractContainerContent(dssDocument);
-        } catch (DSSException | IllegalInputException e) {
-            throw new MalformedDocumentException(e);
-        }
-
         boolean isAsicsMimeType = false;
         boolean isTimeStampExtension = false;
 
-        for (DSSDocument containerEntry : containerContent) {
-            if (isAsicsMimeType(containerEntry)) {
+        for (ZipStructure.Entry containerEntry : scan(document).entries()) {
+            if (isAsicsMimeType(document, containerEntry)) {
                 isAsicsMimeType = true;
             }
             if (isTimeStamp(containerEntry)) {
@@ -256,6 +242,26 @@ public class ContainerValidationProxy extends ValidationProxy {
         return GENERIC_SERVICE + SERVICE_BEAN_NAME_POSTFIX;
     }
 
+    private ZipStructure scan(byte[] document) {
+        try {
+            return strictZipContainerHandler.scanArchive(new ArrayByteSequence(document));
+        } catch (DSSException e) {
+            throw new MalformedDocumentException(e);
+        }
+    }
+
+    private static byte[] readContent(byte[] document, ZipStructure.Entry entry) {
+        try {
+            return ZipEntryContent.read(new ArrayByteSequence(document), entry);
+        } catch (IOException e) {
+            throw new MalformedDocumentException(e);
+        }
+    }
+
+    private static boolean isDataFile(ZipStructure.Entry entry) {
+        return !entry.name().startsWith(META_INF_FOLDER) && !entry.name().equalsIgnoreCase(MIME_TYPE);
+    }
+
     void removeUnnecessaryWarning(ValidationConclusion validationConclusion) {
         List<ValidationWarning> warnings = validationConclusion.getValidationWarnings();
         if (warnings == null || warnings.isEmpty())
@@ -273,24 +279,13 @@ public class ContainerValidationProxy extends ValidationProxy {
         warnings.add(new ValidationWarning(message));
     }
 
-    private static boolean isAsicsMimeType(DSSDocument entry) {
-        if (!entry.getName().equals(MIME_TYPE)) {
-            return false;
-        }
-        try (InputStream inputStream = entry.openStream()) {
-            byte[] expectedBytes = ASICS_MIME_TYPE.getBytes(StandardCharsets.US_ASCII);
-            byte[] readBuffer = new byte[expectedBytes.length];
-
-            return inputStream.read(readBuffer) == expectedBytes.length
-                    && Arrays.equals(readBuffer, expectedBytes)
-                    && inputStream.read() < 0;
-        } catch (IOException e) {
-            throw new IllegalStateException("Failed to read entry", e);
-        }
+    private static boolean isAsicsMimeType(byte[] document, ZipStructure.Entry entry) {
+        return entry.name().equals(MIME_TYPE) && entry.uncompressedSize() == ASICS_MIME_TYPE.length()
+                && Arrays.equals(readContent(document, entry), ASICS_MIME_TYPE.getBytes(StandardCharsets.US_ASCII));
     }
 
-    private static boolean isTimeStamp(DSSDocument entry) {
-        return entry.getName().toUpperCase().endsWith(TIMESTAMP_EXTENSION);
+    private static boolean isTimeStamp(ZipStructure.Entry entry) {
+        return entry.name().toUpperCase().endsWith(TIMESTAMP_EXTENSION);
     }
 
 }

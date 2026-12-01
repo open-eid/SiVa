@@ -194,7 +194,7 @@ class ValidationControllerTest {
                 ApplicationContext applicationContext,
                 Environment environment,
                 ZipMimetypeValidator zipMimetypeValidator) {
-            super(statisticsService, applicationContext, environment, zipMimetypeValidator);
+            super(statisticsService, applicationContext, environment, zipMimetypeValidator, null);
         }
 
         @Override

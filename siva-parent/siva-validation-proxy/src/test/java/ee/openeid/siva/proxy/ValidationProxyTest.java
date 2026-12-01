@@ -23,6 +23,7 @@ import ee.openeid.siva.proxy.exception.ContainerMimetypeFileException;
 import ee.openeid.siva.proxy.exception.ValidatonServiceNotFoundException;
 import ee.openeid.siva.proxy.validation.ZipMimetypeValidator;
 import ee.openeid.siva.statistics.StatisticsService;
+import ee.openeid.siva.validation.configuration.ZipContainerLimitProperties;
 import ee.openeid.siva.validation.document.ValidationDocument;
 import ee.openeid.siva.validation.document.report.DetailedReport;
 import ee.openeid.siva.validation.document.report.DiagnosticReport;
@@ -33,15 +34,21 @@ import ee.openeid.siva.validation.document.report.ValidationConclusion;
 import ee.openeid.siva.validation.document.report.ValidationWarning;
 import ee.openeid.siva.validation.document.report.Warning;
 import ee.openeid.siva.validation.document.report.builder.ReportBuilderUtils;
+import ee.openeid.siva.validation.exception.MalformedDocumentException;
+import ee.openeid.siva.validation.security.StrictZipContainerHandler;
+import ee.openeid.siva.validation.security.zip.TestZipBuilder;
 import ee.openeid.siva.validation.service.ValidationService;
 import ee.openeid.validation.service.generic.GenericValidationService;
 import ee.openeid.validation.service.timemark.report.DDOCContainerValidationReportBuilder;
 import ee.openeid.validation.service.timestamptoken.TimeStampTokenValidationService;
+import eu.europa.esig.dss.model.DSSException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.BDDMockito;
 import org.mockito.InjectMocks;
@@ -70,9 +77,14 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static ee.openeid.siva.validation.document.report.builder.ReportBuilderUtils.WARNING_MSG_DATAFILE_NOT_COVERED_BY_TS;
+import static ee.openeid.siva.validation.security.zip.StrictZipTestArchives.REFUSAL_PREFIX;
+import static ee.openeid.siva.validation.security.zip.StrictZipTestArchives.ascii;
+import static ee.openeid.siva.validation.security.zip.StrictZipTestArchives.hiddenEntryArchive;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.contains;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -82,7 +94,6 @@ import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -100,10 +111,19 @@ class ValidationProxyTest {
     private static final Instant JUNE = ZonedDateTime.of(2024, 6, 1, 1, 0, 0, 0, ZoneId.of("UTC")).toInstant();
     private static final String VALIDATION_TIME_NOW = ReportBuilderUtils.getValidationTime();
 
+    private static final String ASICS_MEDIA_TYPE = "application/vnd.etsi.asic-s+zip";
+    private static final String DATA_FILE_NAME = "made-up-data-file.txt";
+    private static final byte[] DATA_FILE_CONTENT = "made-up content, made-up content, made-up content".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] NOT_A_ZIP = "this is not a ZIP archive".getBytes(StandardCharsets.US_ASCII);
+
     private static final ValidationWarning TEST_ENV_WARNING = getTestEnvironmentValidationWarning();
 
     @InjectMocks
     private ContainerValidationProxy validationProxy;
+
+    @Spy
+    private StrictZipContainerHandler strictZipContainerHandler =
+            new StrictZipContainerHandler(new ZipContainerLimitProperties());
 
     @Mock
     private StatisticsService statisticsService;
@@ -376,6 +396,160 @@ class ValidationProxyTest {
             report.getValidationConclusion().getValidationWarnings().stream().map(ValidationWarning::getContent).collect(Collectors.toList()),
             contains(errorMessage)
         );
+    }
+
+    @ParameterizedTest
+    @CsvSource(textBlock = """
+            asics, false, false, genericValidationService
+            asics, false, true,  genericValidationService
+            asics, true,  false, timeStampTokenValidationService
+            asics, true,  true,  timeStampTokenValidationService
+            scs,   false, false, genericValidationService
+            scs,   false, true,  genericValidationService
+            scs,   true,  false, timeStampTokenValidationService
+            scs,   true,  true,  timeStampTokenValidationService
+            zip,   false, false, genericValidationService
+            zip,   false, true,  genericValidationService
+            zip,   true,  false, genericValidationService
+            zip,   true,  true,  timeStampTokenValidationService
+            """)
+    void acceptedContainerIsRoutedByItsTimestampEntryAndMediaType(
+            String extension, boolean withTimestamp, boolean withAsicsMediaType, String expectedBeanName
+    ) {
+        ProxyDocument proxyDocument = mockProxyDocumentWithExtension(extension);
+        proxyDocument.setBytes(syntheticContainer(withTimestamp, withAsicsMediaType));
+
+        assertEquals(expectedBeanName, validationProxy.constructValidatorName(proxyDocument));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"asics", "scs", "zip"})
+    void refusedZipIsMalformedAndNoServiceIsRequested(String extension) {
+        ProxyDocument proxyDocument = mockProxyDocumentWithExtension(extension);
+        proxyDocument.setBytes(hiddenEntryArchive());
+
+        MalformedDocumentException caughtException = assertThrows(
+                MalformedDocumentException.class, () -> validationProxy.validate(proxyDocument)
+        );
+
+        assertRefusalOfTheStrictCheck(caughtException);
+        verifyNoInteractions(applicationContext);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"asics", "scs", "zip"})
+    void nonZipDocumentIsMalformedAndNoServiceIsRequested(String extension) {
+        ProxyDocument proxyDocument = mockProxyDocumentWithExtension(extension);
+        proxyDocument.setBytes(NOT_A_ZIP);
+
+        MalformedDocumentException caughtException = assertThrows(
+                MalformedDocumentException.class, () -> validationProxy.validate(proxyDocument)
+        );
+
+        assertRefusalOfTheStrictCheck(caughtException);
+        verifyNoInteractions(applicationContext);
+    }
+
+    @Test
+    void timestampedContainerWithoutDataFileIsMalformed() {
+        mockTimeStampTokenServiceWithPassedToken();
+        TestZipBuilder zip = new TestZipBuilder();
+        zip.stored("mimetype", ascii(ASICS_MEDIA_TYPE));
+        zip.stored("META-INF/timestamp.tst", ascii("placeholder token"));
+        ProxyDocument proxyDocument = mockProxyDocumentWithExtension("asics");
+        proxyDocument.setBytes(zip.build());
+
+        assertThrows(MalformedDocumentException.class, () -> validationProxy.validate(proxyDocument));
+    }
+
+    @Test
+    void unreadableBytesInDataFileLookupAreMalformed() {
+        TimeStampTokenValidationService tokenService = Mockito.mock(TimeStampTokenValidationService.class);
+        when(tokenService.validateDocument(any())).thenReturn(createDummyReportsWith3PassedTSTValidations());
+        ContainerValidationProxy proxySpy = Mockito.spy(validationProxy);
+        Mockito.doReturn(tokenService).when(proxySpy).getServiceForType(any());
+        ProxyDocument proxyDocument = mockProxyDocumentWithExtension("asics");
+        proxyDocument.setBytes(NOT_A_ZIP);
+
+        MalformedDocumentException caughtException = assertThrows(
+                MalformedDocumentException.class, () -> proxySpy.validateRequest(proxyDocument)
+        );
+
+        assertRefusalOfTheStrictCheck(caughtException);
+    }
+
+    @Test
+    void refusedZipAsDataFileOfTimestampedContainerIsMalformed() {
+        mockTimeStampTokenServiceWithPassedToken();
+        TestZipBuilder zip = new TestZipBuilder();
+        zip.stored("mimetype", ascii(ASICS_MEDIA_TYPE));
+        zip.stored("made-up-nested-container.asics", hiddenEntryArchive());
+        zip.stored("META-INF/timestamp.tst", ascii("placeholder token"));
+        ProxyDocument proxyDocument = mockProxyDocumentWithExtension("asics");
+        proxyDocument.setBytes(zip.build());
+
+        MalformedDocumentException caughtException = assertThrows(
+                MalformedDocumentException.class, () -> validationProxy.validate(proxyDocument)
+        );
+
+        assertRefusalOfTheStrictCheck(caughtException);
+        verify(applicationContext).getBean(TIMESTAMP_TOKEN_VALIDATION_SERVICE_BEAN);
+        verifyNoMoreInteractions(applicationContext);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false, false", "false, true", "true, false", "true, true"})
+    void dataFileOfTimestampedContainerIsHandedOnWithItsNameAndContent(boolean deflated, boolean afterMetaInf) {
+        mockTimeStampTokenServiceWithPassedToken();
+        GenericValidationService genericValidationServiceMock = Mockito.mock(GenericValidationService.class);
+        when(genericValidationServiceMock.validateDocument(any())).thenReturn(createDummyReports());
+        when(applicationContext.getBean(GENERIC_VALIDATION_SERVICE_BEAN)).thenReturn(genericValidationServiceMock);
+        TestZipBuilder zip = new TestZipBuilder();
+        zip.stored("mimetype", ascii(ASICS_MEDIA_TYPE));
+        if (afterMetaInf) {
+            zip.stored("META-INF/timestamp.tst", ascii("placeholder token"));
+        }
+        if (deflated) {
+            zip.deflated(DATA_FILE_NAME, DATA_FILE_CONTENT);
+        } else {
+            zip.stored(DATA_FILE_NAME, DATA_FILE_CONTENT);
+        }
+        if (!afterMetaInf) {
+            zip.stored("META-INF/timestamp.tst", ascii("placeholder token"));
+        }
+        ProxyDocument proxyDocument = mockProxyDocumentWithExtension("asics");
+        proxyDocument.setBytes(zip.build());
+
+        validationProxy.validate(proxyDocument);
+
+        ArgumentCaptor<ValidationDocument> validationDocumentArgumentCaptor = ArgumentCaptor.forClass(ValidationDocument.class);
+        verify(genericValidationServiceMock).validateDocument(validationDocumentArgumentCaptor.capture());
+        assertEquals(DATA_FILE_NAME, validationDocumentArgumentCaptor.getValue().getName());
+        assertArrayEquals(DATA_FILE_CONTENT, validationDocumentArgumentCaptor.getValue().getBytes());
+    }
+
+    private static void assertRefusalOfTheStrictCheck(MalformedDocumentException exception) {
+        assertInstanceOf(DSSException.class, exception.getCause());
+        assertTrue(exception.getCause().getMessage().startsWith(REFUSAL_PREFIX));
+    }
+
+    private TimeStampTokenValidationService mockTimeStampTokenServiceWithPassedToken() {
+        TimeStampTokenValidationService tokenService = Mockito.mock(TimeStampTokenValidationService.class);
+        when(tokenService.validateDocument(any())).thenReturn(createDummyReportsWith3PassedTSTValidations());
+        when(applicationContext.getBean(TIMESTAMP_TOKEN_VALIDATION_SERVICE_BEAN)).thenReturn(tokenService);
+        return tokenService;
+    }
+
+    private static byte[] syntheticContainer(boolean withTimestamp, boolean withAsicsMediaType) {
+        TestZipBuilder zip = new TestZipBuilder();
+        if (withAsicsMediaType) {
+            zip.stored("mimetype", ascii(ASICS_MEDIA_TYPE));
+        }
+        zip.stored(DATA_FILE_NAME, DATA_FILE_CONTENT);
+        if (withTimestamp) {
+            zip.stored("META-INF/timestamp.tst", ascii("placeholder token"));
+        }
+        return zip.build();
     }
 
     private void mockValidationServices() {

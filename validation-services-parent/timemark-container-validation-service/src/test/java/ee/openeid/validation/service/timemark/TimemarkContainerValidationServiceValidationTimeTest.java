@@ -17,7 +17,9 @@
 package ee.openeid.validation.service.timemark;
 
 import ee.openeid.siva.validation.configuration.ReportConfigurationProperties;
+import ee.openeid.siva.validation.configuration.ZipContainerLimitProperties;
 import ee.openeid.siva.validation.document.ValidationDocument;
+import ee.openeid.siva.validation.security.StrictZipContainerHandler;
 import ee.openeid.siva.validation.service.signature.policy.properties.ConstraintDefinedPolicy;
 import ee.openeid.validation.service.timemark.report.TimemarkContainerValidationReportBuilder;
 import ee.openeid.validation.service.timemark.signature.policy.BDOCConfigurationService;
@@ -117,6 +119,7 @@ class TimemarkContainerValidationServiceValidationTimeTest {
         service.setBdocConfigurationService(bDOCConfigurationService);
         service.setReportConfigurationProperties(reportConfigurationProperties);
         service.setTimemarkContainerValidationReportBuilderFactory(timemarkContainerValidationReportBuilderFactory);
+        service.setStrictZipContainerHandler(new StrictZipContainerHandler(new ZipContainerLimitProperties()));
         return service;
     }
 

@@ -18,6 +18,7 @@ package ee.openeid.validation.service.timemark;
 
 import ee.openeid.siva.validation.configuration.AIALoaderConfiguration;
 import ee.openeid.siva.validation.configuration.ReportConfigurationProperties;
+import ee.openeid.siva.validation.configuration.ZipContainerHandlerConfiguration;
 import ee.openeid.siva.validation.document.ValidationDocument;
 import ee.openeid.siva.validation.document.report.ArchiveTimeStamp;
 import ee.openeid.siva.validation.document.report.CertificateType;
@@ -124,7 +125,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         BDOCConfigurationService.class,
         ReportConfigurationProperties.class,
         ProxyConfig.class,
-        AIALoaderConfiguration.class
+        AIALoaderConfiguration.class,
+        ZipContainerHandlerConfiguration.class
 })
 @ActiveProfiles("test")
 class TimemarkContainerValidationServiceIntegrationTest {

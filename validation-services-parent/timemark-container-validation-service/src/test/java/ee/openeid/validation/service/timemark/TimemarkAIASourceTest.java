@@ -19,6 +19,7 @@ package ee.openeid.validation.service.timemark;
 import ee.openeid.siva.validation.configuration.AIALoaderConfiguration;
 import ee.openeid.siva.validation.configuration.AIALoaderProperties;
 import ee.openeid.siva.validation.configuration.ReportConfigurationProperties;
+import ee.openeid.siva.validation.configuration.ZipContainerHandlerConfiguration;
 import ee.openeid.siva.validation.document.report.Reports;
 import ee.openeid.siva.validation.service.signature.policy.ConstraintLoadingSignaturePolicyService;
 import ee.openeid.siva.validation.validator.AIASourceFactory;
@@ -67,7 +68,8 @@ import static org.mockito.Mockito.when;
         BDOCConfigurationService.class,
         ReportConfigurationProperties.class,
         ProxyConfig.class,
-        AIALoaderConfiguration.class
+        AIALoaderConfiguration.class,
+        ZipContainerHandlerConfiguration.class
 })
 @ActiveProfiles("test")
 class TimemarkAIASourceTest {

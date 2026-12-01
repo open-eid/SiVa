@@ -21,7 +21,9 @@ import ee.openeid.siva.validation.document.ValidationDocument;
 import ee.openeid.siva.validation.document.report.Reports;
 import ee.openeid.siva.validation.exception.MalformedDocumentException;
 import ee.openeid.siva.validation.exception.ValidationServiceException;
+import ee.openeid.siva.validation.security.StrictZipContainerHandler;
 import ee.openeid.siva.validation.service.ValidationService;
+import ee.openeid.siva.validation.util.ArrayByteSequence;
 import ee.openeid.validation.service.timemark.signature.policy.BDOCConfigurationService;
 import ee.openeid.validation.service.timemark.signature.policy.PolicyConfigurationWrapper;
 import eu.europa.esig.dss.model.DSSException;
@@ -32,12 +34,14 @@ import org.digidoc4j.ContainerBuilder;
 import org.digidoc4j.ContainerValidationResult;
 import org.digidoc4j.exceptions.DigiDoc4JException;
 import org.digidoc4j.impl.ValidatableContainer;
+import org.digidoc4j.utils.Helper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 
 @Service
@@ -47,7 +51,9 @@ public class TimemarkContainerValidationService implements ValidationService {
     private ReportConfigurationProperties reportConfigurationProperties;
     private BDOCConfigurationService bdocConfigurationService;
     private TimemarkContainerValidationReportBuilderFactory timemarkContainerValidationReportBuilderFactory;
+    private StrictZipContainerHandler strictZipContainerHandler;
     private static final String DDOC_FORMAT = "DDOC";
+    private static final int ZIP_SIGNATURE_LENGTH = 4;
 
     @Override
     public Reports validateDocument(ValidationDocument validationDocument) {
@@ -55,6 +61,9 @@ public class TimemarkContainerValidationService implements ValidationService {
             XMLEntityAttackValidator.validateAgainstXMLEntityAttacks(validationDocument.getBytes());
         }
         PolicyConfigurationWrapper policyConfiguration = bdocConfigurationService.loadPolicyConfiguration(validationDocument.getSignaturePolicy());
+        if (startsWithZipSignature(validationDocument.getBytes())) {
+            refuseAmbiguousZip(validationDocument.getBytes());
+        }
         Container container;
         try {
             container = createContainer(validationDocument, policyConfiguration.getConfiguration());
@@ -92,6 +101,25 @@ public class TimemarkContainerValidationService implements ValidationService {
                 .build();
     }
 
+    private void refuseAmbiguousZip(byte[] bytes) {
+        try {
+            strictZipContainerHandler.scanArchive(new ArrayByteSequence(bytes));
+        } catch (DSSException e) {
+            throw new MalformedDocumentException(e);
+        }
+    }
+
+    private static boolean startsWithZipSignature(byte[] bytes) {
+        if (bytes.length < ZIP_SIGNATURE_LENGTH) {
+            return false;
+        }
+        try (InputStream inputStream = new ByteArrayInputStream(bytes)) {
+            return Helper.isZipFile(inputStream);
+        } catch (IOException e) {
+            throw new MalformedDocumentException(e);
+        }
+    }
+
     @Autowired
     public void setBdocConfigurationService(BDOCConfigurationService bdocConfigurationService) {
         this.bdocConfigurationService = bdocConfigurationService;
@@ -100,6 +128,11 @@ public class TimemarkContainerValidationService implements ValidationService {
     @Autowired
     public void setReportConfigurationProperties(ReportConfigurationProperties reportConfigurationProperties) {
         this.reportConfigurationProperties = reportConfigurationProperties;
+    }
+
+    @Autowired
+    public void setStrictZipContainerHandler(StrictZipContainerHandler strictZipContainerHandler) {
+        this.strictZipContainerHandler = strictZipContainerHandler;
     }
 
     @Autowired

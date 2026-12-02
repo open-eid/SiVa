@@ -22,6 +22,7 @@ import ee.openeid.siva.validation.configuration.SignaturePolicyDocumentLoaderPro
 import eu.europa.esig.dss.model.DSSDocument;
 import eu.europa.esig.dss.spi.DSSUtils;
 import eu.europa.esig.dss.spi.client.http.Protocol;
+import eu.europa.esig.dss.spi.policy.SignaturePolicyProvider;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -273,6 +274,40 @@ class SignaturePolicyProviderFactoryTest {
         stubFor(get("/policy").willReturn(ok().withBody(POLICY)));
 
         assertThat(download(baseUrl + "/policy"), is(POLICY));
+    }
+
+    @Test
+    void getSignaturePolicyByUrl_WhenSameUrlIsRequestedAgain_RequestsItOnceAndReturnsDocumentEachTime() {
+        stubFor(get("/policy").willReturn(ok().withBody(POLICY)));
+        SignaturePolicyProvider signaturePolicyProvider = signaturePolicyProviderFactory.create();
+
+        for (int i = 0; i < 5; i++) {
+            assertThat(DSSUtils.toByteArray(signaturePolicyProvider.getSignaturePolicyByUrl(baseUrl + "/policy")), is(POLICY));
+        }
+
+        verify(1, getRequestedFor(urlEqualTo("/policy")));
+    }
+
+    @Test
+    void getSignaturePolicyByUrl_WhenSameUrlFailedBefore_ReturnsNullWithoutRequest() {
+        stubFor(get("/missing").willReturn(aResponse().withStatus(404)));
+        SignaturePolicyProvider signaturePolicyProvider = signaturePolicyProviderFactory.create();
+
+        for (int i = 0; i < 5; i++) {
+            assertThat(signaturePolicyProvider.getSignaturePolicyByUrl(baseUrl + "/missing"), nullValue());
+        }
+
+        verify(1, getRequestedFor(urlEqualTo("/missing")));
+    }
+
+    @Test
+    void getSignaturePolicyByUrl_WhenUrlFailedForEarlierProvider_RequestsItAgain() {
+        stubFor(get("/missing").willReturn(aResponse().withStatus(404)));
+
+        signaturePolicyProviderFactory.create().getSignaturePolicyByUrl(baseUrl + "/missing");
+        signaturePolicyProviderFactory.create().getSignaturePolicyByUrl(baseUrl + "/missing");
+
+        verify(2, getRequestedFor(urlEqualTo("/missing")));
     }
 
     private byte[] download(String url) {

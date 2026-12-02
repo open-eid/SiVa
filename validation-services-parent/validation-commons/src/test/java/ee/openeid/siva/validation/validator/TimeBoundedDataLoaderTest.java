@@ -77,6 +77,7 @@ import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.lessThan;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.sameInstance;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -344,7 +345,8 @@ class TimeBoundedDataLoaderTest {
         TlsSocketStrategy tlsSocketStrategy = (socket, target, port, attachment, context) -> {
             throw new IOException("TLS socket strategy of the loader");
         };
-        TimeBoundedDataLoader loader = withTimeouts(new TimeBoundedDataLoader(WATCHDOG, BUDGET, MAX_RESPONSE_SIZE, HTTP_AND_HTTPS) {
+        TimeBoundedDataLoader loader = withTimeouts(new TimeBoundedDataLoader(
+                WATCHDOG, BUDGET, MAX_RESPONSE_SIZE, HTTP_AND_HTTPS, new ValidationDownloadBudget()) {
             @Override
             protected TlsSocketStrategy getTlsSocketStrategy() {
                 return tlsSocketStrategy;
@@ -475,6 +477,66 @@ class TimeBoundedDataLoaderTest {
         assertThat(loader.get(baseUrl + "/ok"), is(CONTENT));
     }
 
+    @Test
+    void get_WhenSameUrlIsRequestedAgain_ReturnsEarlierContentWithoutRequest() {
+        stubFor(get("/ok").willReturn(ok().withBody(CONTENT)));
+        TimeBoundedDataLoader loader = loader(HTTP_AND_HTTPS);
+
+        for (int i = 0; i < 5; i++) {
+            assertThat(loader.get(baseUrl + "/ok"), is(CONTENT));
+        }
+
+        verify(1, getRequestedFor(urlEqualTo("/ok")));
+    }
+
+    @Test
+    void get_WhenSameUrlFailedBefore_ThrowsEarlierFailureWithoutRequest() {
+        stubFor(get("/missing").willReturn(aResponse().withStatus(404)));
+        TimeBoundedDataLoader loader = loader(HTTP_AND_HTTPS);
+        String url = baseUrl + "/missing";
+        DSSExternalResourceException failure = assertThrows(DSSExternalResourceException.class, () -> loader.get(url));
+
+        for (int i = 0; i < 4; i++) {
+            assertThat(assertThrows(DSSExternalResourceException.class, () -> loader.get(url)), sameInstance(failure));
+        }
+
+        verify(1, getRequestedFor(urlEqualTo("/missing")));
+    }
+
+    @Test
+    void get_WhenUrlsDiffer_RequestsEachOfThem() {
+        stubFor(get(urlMatching("/ok\\?.*")).willReturn(ok().withBody(CONTENT)));
+        TimeBoundedDataLoader loader = loader(HTTP_AND_HTTPS);
+
+        loader.get(baseUrl + "/ok?1");
+        loader.get(baseUrl + "/ok?2");
+
+        verify(1, getRequestedFor(urlEqualTo("/ok?1")));
+        verify(1, getRequestedFor(urlEqualTo("/ok?2")));
+    }
+
+    @Test
+    void get_WhenLoadersHaveSeparateDownloadBudgets_RequestsSameUrlForEach() {
+        stubFor(get("/ok").willReturn(ok().withBody(CONTENT)));
+
+        loader(HTTP_AND_HTTPS).get(baseUrl + "/ok");
+        loader(HTTP_AND_HTTPS).get(baseUrl + "/ok");
+
+        verify(2, getRequestedFor(urlEqualTo("/ok")));
+    }
+
+    @Test
+    void get_WhenProtocolIsNotAccepted_DoesNotUseDownloadBudget() {
+        // Rejected URLs must not be remembered: their number is not limited
+        ValidationDownloadBudget downloadBudget = mock(ValidationDownloadBudget.class);
+        TimeBoundedDataLoader loader = new TimeBoundedDataLoader(
+                WATCHDOG, BUDGET, MAX_RESPONSE_SIZE, HTTP_AND_HTTPS, downloadBudget);
+
+        assertThrows(DSSExternalResourceException.class, () -> loader.get("ftp://localhost/file"));
+
+        verifyNoInteractions(downloadBudget);
+    }
+
     private static void assertFailsAtBudget(Executable call) {
         long start = System.nanoTime();
         assertTimeoutPreemptively(TEST_TIMEOUT, () -> assertThrows(DSSExternalResourceException.class, call));
@@ -488,7 +550,8 @@ class TimeBoundedDataLoaderTest {
     }
 
     private static TimeBoundedDataLoader loader(ExternalResourceWatchdog watchdog, Duration budget, List<Protocol> acceptedProtocols) {
-        return withTimeouts(new TimeBoundedDataLoader(watchdog, budget, MAX_RESPONSE_SIZE, acceptedProtocols));
+        return withTimeouts(new TimeBoundedDataLoader(
+                watchdog, budget, MAX_RESPONSE_SIZE, acceptedProtocols, new ValidationDownloadBudget()));
     }
 
     /** Loader for which every host name resolves to the given addresses, after the given delay. */
@@ -509,7 +572,8 @@ class TimeBoundedDataLoaderTest {
                 return host;
             }
         };
-        return withTimeouts(new TimeBoundedDataLoader(WATCHDOG, BUDGET, MAX_RESPONSE_SIZE, HTTP_AND_HTTPS) {
+        return withTimeouts(new TimeBoundedDataLoader(
+                WATCHDOG, BUDGET, MAX_RESPONSE_SIZE, HTTP_AND_HTTPS, new ValidationDownloadBudget()) {
             @Override
             DnsResolver getDnsResolver() {
                 return dnsResolver;

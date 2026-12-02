@@ -251,6 +251,41 @@ class AIASourceFactoryTest {
         assertThat(elapsed, allOf(greaterThanOrEqualTo(budget), lessThan(budget.plusSeconds(1))));
     }
 
+    @Test
+    void getCertificatesByAIA_WhenCertificatesShareFailingUrl_RequestsItOnce() throws Exception {
+        stubFor(get("/missing").willReturn(aResponse().withStatus(404)));
+        AIASource aiaSource = createFactory(HTTP_AND_HTTPS, issuerCertificate.length, READ_TIMEOUT).create();
+
+        for (int i = 0; i < 5; i++) {
+            assertThat(aiaSource.getCertificatesByAIA(certificate(baseUrl + "/missing")), empty());
+        }
+
+        verify(1, getRequestedFor(urlEqualTo("/missing")));
+    }
+
+    @Test
+    void getCertificatesByAIA_WhenCertificatesShareUrl_RequestsItOnceAndReturnsIssuerForEach() throws Exception {
+        stubFor(get("/issuer.crt.pem").willReturn(ok().withBody(issuerCertificate)));
+        AIASource aiaSource = createFactory(HTTP_AND_HTTPS, issuerCertificate.length, READ_TIMEOUT).create();
+
+        for (int i = 0; i < 5; i++) {
+            assertThat(aiaSource.getCertificatesByAIA(certificate(baseUrl + "/issuer.crt.pem")), hasSize(1));
+        }
+
+        verify(1, getRequestedFor(urlEqualTo("/issuer.crt.pem")));
+    }
+
+    @Test
+    void getCertificatesByAIA_WhenUrlFailedForEarlierAiaSource_RequestsItAgain() throws Exception {
+        stubFor(get("/missing").willReturn(aResponse().withStatus(404)));
+        AIASourceFactory factory = createFactory(HTTP_AND_HTTPS, issuerCertificate.length, READ_TIMEOUT);
+
+        factory.create().getCertificatesByAIA(certificate(baseUrl + "/missing"));
+        factory.create().getCertificatesByAIA(certificate(baseUrl + "/missing"));
+
+        verify(2, getRequestedFor(urlEqualTo("/missing")));
+    }
+
     private static String writeIssuerFile(Path directory) throws Exception {
         return Files.write(directory.resolve("issuer.crt.pem"), issuerCertificate).toUri().toString();
     }

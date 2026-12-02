@@ -51,6 +51,8 @@ import java.util.concurrent.ScheduledFuture;
  * and resets on every byte received.
  * <p>
  * Not bounded by the budget: FILE, FTP and LDAP URLs (handled outside HttpClient, if accepted).
+ * <p>
+ * URLs with an accepted protocol are downloaded through the given {@link ValidationDownloadBudget}.
  */
 @Slf4j
 public class TimeBoundedDataLoader extends CommonsDataLoader {
@@ -62,6 +64,7 @@ public class TimeBoundedDataLoader extends CommonsDataLoader {
     private final Duration maxDownloadDuration;
     private final int maxResponseSize;
     private final List<Protocol> acceptedProtocols;
+    private final ValidationDownloadBudget downloadBudget;
     /**
      * Selects how accepted URLs other than HTTP(S) are loaded. By default DSS loads them
      * ({@link #fileGet(String)}, {@link #ftpGet(String)}, {@link #ldapGet(String)}: no timeouts,
@@ -73,11 +76,12 @@ public class TimeBoundedDataLoader extends CommonsDataLoader {
     private boolean nonHttpUrlsLoadedWithUrlConnection;
 
     public TimeBoundedDataLoader(ExternalResourceWatchdog watchdog, Duration maxDownloadDuration, int maxResponseSize,
-                                 List<Protocol> acceptedProtocols) {
+                                 List<Protocol> acceptedProtocols, ValidationDownloadBudget downloadBudget) {
         this.watchdog = watchdog;
         this.maxDownloadDuration = maxDownloadDuration;
         this.maxResponseSize = maxResponseSize;
         this.acceptedProtocols = List.copyOf(acceptedProtocols);
+        this.downloadBudget = downloadBudget;
         setHttpClientResponseHandler(new MaxSizeHttpClientResponseHandler(maxResponseSize));
         // HttpClient's default retry strategy retries 429/503 and sleeps for the server-supplied
         // Retry-After. abort() does not interrupt that sleep, so a retry would outlast the budget.
@@ -92,6 +96,10 @@ public class TimeBoundedDataLoader extends CommonsDataLoader {
         if (!isAcceptedScheme(acceptedProtocols, scheme)) {
             throw new DSSExternalResourceException("The requested url protocol is not supported: " + url);
         }
+        return downloadBudget.download(url, () -> download(url, scheme));
+    }
+
+    private byte[] download(String url, String scheme) {
         if (nonHttpUrlsLoadedWithUrlConnection && !isAcceptedScheme(HTTP_AND_HTTPS, scheme)) {
             NativeHTTPDataLoader urlConnectionLoader = new NativeHTTPDataLoader();
             urlConnectionLoader.setConnectTimeout(getTimeoutConnection());

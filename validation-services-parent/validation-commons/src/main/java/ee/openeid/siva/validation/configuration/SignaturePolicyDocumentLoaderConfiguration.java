@@ -16,6 +16,7 @@
 
 package ee.openeid.siva.validation.configuration;
 
+import ee.openeid.siva.validation.validator.ValidationDownloadBudget;
 import ee.openeid.siva.validation.validator.ExternalResourceWatchdog;
 import ee.openeid.siva.validation.validator.SignaturePolicyProviderFactory;
 import ee.openeid.siva.validation.validator.TimeBoundedDataLoader;
@@ -35,7 +36,8 @@ public class SignaturePolicyDocumentLoaderConfiguration {
                                                                          ExternalResourceWatchdog watchdog) {
         return () -> {
             TimeBoundedDataLoader dataLoader = new TimeBoundedDataLoader(
-                    watchdog, properties.getMaxDownloadDuration(), properties.maxResponseSizeBytes(), properties.getAcceptedProtocols());
+                    watchdog, properties.getMaxDownloadDuration(), properties.maxResponseSizeBytes(), properties.getAcceptedProtocols(),
+                    new ValidationDownloadBudget());
             // Take the proxy from the JVM's ProxySelector (http(s).proxyHost, http.nonProxyHosts), like the
             // previous HttpURLConnection-based loader did. Do not set a ProxyConfig: DSS would replace the
             // ProxySelector and http.nonProxyHosts would no longer apply.

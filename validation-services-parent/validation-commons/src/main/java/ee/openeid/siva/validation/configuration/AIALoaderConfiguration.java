@@ -17,6 +17,7 @@
 package ee.openeid.siva.validation.configuration;
 
 import ee.openeid.siva.validation.validator.AIASourceFactory;
+import ee.openeid.siva.validation.validator.ValidationDownloadBudget;
 import ee.openeid.siva.validation.validator.ExternalResourceWatchdog;
 import ee.openeid.siva.validation.validator.TimeBoundedDataLoader;
 import eu.europa.esig.dss.service.http.proxy.ProxyConfig;
@@ -35,7 +36,8 @@ public class AIALoaderConfiguration {
     public AIASourceFactory aiaSourceFactory(AIALoaderProperties properties, ProxyConfig proxyConfig, ExternalResourceWatchdog watchdog) {
         return () -> {
             TimeBoundedDataLoader dataLoader = new TimeBoundedDataLoader(
-                    watchdog, properties.getMaxDownloadDuration(), properties.maxResponseSizeBytes(), properties.getAcceptedProtocols());
+                    watchdog, properties.getMaxDownloadDuration(), properties.maxResponseSizeBytes(), properties.getAcceptedProtocols(),
+                    new ValidationDownloadBudget());
             dataLoader.setProxyConfig(proxyConfig);
             dataLoader.setTimeoutConnection(properties.connectTimeoutMillis());
             dataLoader.setTimeoutResponse(properties.readTimeoutMillis());

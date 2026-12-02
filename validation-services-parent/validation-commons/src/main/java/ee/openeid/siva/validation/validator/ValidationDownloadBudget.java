@@ -39,6 +39,9 @@ import java.util.function.Supplier;
  * time runs out. Only the time spent downloading counts, not the rest of the validation.
  * <p>
  * Create a new instance for every validation, so that the results live for one validation only.
+ * <p>
+ * Not thread-safe: SiVa uses an instance only in the thread that runs the validation; the signatures
+ * of a BDOC container are also validated in that thread.
  */
 @Slf4j
 public class ValidationDownloadBudget {

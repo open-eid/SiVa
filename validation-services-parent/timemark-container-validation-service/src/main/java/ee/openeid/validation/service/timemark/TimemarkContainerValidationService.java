@@ -24,6 +24,7 @@ import ee.openeid.siva.validation.exception.ValidationServiceException;
 import ee.openeid.siva.validation.security.StrictZipContainerHandler;
 import ee.openeid.siva.validation.service.ValidationService;
 import ee.openeid.siva.validation.util.ArrayByteSequence;
+import ee.openeid.siva.validation.validator.AIADownloadBudgetScope;
 import ee.openeid.validation.service.timemark.signature.policy.BDOCConfigurationService;
 import ee.openeid.validation.service.timemark.signature.policy.PolicyConfigurationWrapper;
 import eu.europa.esig.dss.model.DSSException;
@@ -57,6 +58,13 @@ public class TimemarkContainerValidationService implements ValidationService {
 
     @Override
     public Reports validateDocument(ValidationDocument validationDocument) {
+        // digidoc4j creates an AIA source for every signature; in this scope they share one download budget
+        try (AIADownloadBudgetScope scope = AIADownloadBudgetScope.open()) {
+            return validateContainer(validationDocument);
+        }
+    }
+
+    private Reports validateContainer(ValidationDocument validationDocument) {
         if (DDOC_FORMAT.equalsIgnoreCase(FilenameUtils.getExtension(validationDocument.getName()))) {
             XMLEntityAttackValidator.validateAgainstXMLEntityAttacks(validationDocument.getBytes());
         }

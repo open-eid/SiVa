@@ -406,6 +406,37 @@ class AIASourceFactoryTest {
         verify(0, getRequestedFor(urlEqualTo("/dribble-3")));
     }
 
+    @Test
+    void create_WhenCalledInDownloadBudgetScope_AiaSourcesShareResultsAndLimits() throws Exception {
+        stubFor(get(urlMatching("/missing-\\d+")).willReturn(aResponse().withStatus(404)));
+        AIASourceFactory factory = createFactory(3, 2);
+
+        try (AIADownloadBudgetScope scope = AIADownloadBudgetScope.open()) {
+            factory.create().getCertificatesByAIA(certificate(baseUrl + "/missing-1"));
+            factory.create().getCertificatesByAIA(certificate(baseUrl + "/missing-1"));
+            factory.create().getCertificatesByAIA(certificate(baseUrl + "/missing-2"));
+            factory.create().getCertificatesByAIA(certificate(baseUrl + "/missing-3"));
+        }
+
+        verify(1, getRequestedFor(urlEqualTo("/missing-1")));
+        verify(1, getRequestedFor(urlEqualTo("/missing-2")));
+        verify(0, getRequestedFor(urlEqualTo("/missing-3")));
+    }
+
+    @Test
+    void create_WhenDownloadBudgetScopeHasBeenClosed_AiaSourcesHaveOwnDownloadBudgets() throws Exception {
+        stubFor(get("/missing").willReturn(aResponse().withStatus(404)));
+        AIASourceFactory factory = createFactory(3, 1);
+        try (AIADownloadBudgetScope scope = AIADownloadBudgetScope.open()) {
+            factory.create().getCertificatesByAIA(certificate(baseUrl + "/missing"));
+        }
+
+        factory.create().getCertificatesByAIA(certificate(baseUrl + "/missing"));
+        factory.create().getCertificatesByAIA(certificate(baseUrl + "/missing"));
+
+        verify(3, getRequestedFor(urlEqualTo("/missing")));
+    }
+
     private static String writeIssuerFile(Path directory) throws Exception {
         return Files.write(directory.resolve("issuer.crt.pem"), issuerCertificate).toUri().toString();
     }

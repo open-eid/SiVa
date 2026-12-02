@@ -18,6 +18,7 @@ package ee.openeid.validation.service.timemark.signature.policy;
 
 import ee.openeid.siva.validation.service.signature.policy.InvalidPolicyException;
 import ee.openeid.siva.validation.validator.AIASourceFactory;
+import ee.openeid.validation.service.timemark.SignatureValidationExecutor;
 import ee.openeid.validation.service.timemark.configuration.BDOCSignaturePolicyProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -28,6 +29,7 @@ import org.springframework.stereotype.Component;
 import jakarta.annotation.PostConstruct;
 import java.util.Map;
 import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.ExecutorService;
 
 @Slf4j
 @Component
@@ -40,6 +42,8 @@ public class BDOCConfigurationService {
     private final AIASourceFactory aiaSourceFactory;
 
     private final Map<String, PolicyConfigurationWrapper> policyList = new ConcurrentSkipListMap<>(String.CASE_INSENSITIVE_ORDER);
+    // Not a bean: an Executor bean would disable Spring Boot's auto-configured applicationTaskExecutor
+    private final ExecutorService signatureValidationExecutor = new SignatureValidationExecutor();
 
     @PostConstruct
     protected void loadAllBDOCConfigurations() {
@@ -47,6 +51,7 @@ public class BDOCConfigurationService {
             Configuration tempConfiguration = configuration.copy();
             tempConfiguration.setTSL(configuration.getTSL()); // Use TSL from the central configuration bean
             tempConfiguration.setAiaSourceFactory(aiaSourceFactory::create);
+            tempConfiguration.setThreadExecutor(signatureValidationExecutor);
             tempConfiguration.setValidationPolicy(policyService.getAbsolutePath(policy.getName()));
             log.info("Adding BDOC validation policy: {}", policy.getName());
             policyList.putIfAbsent(policy.getName(), new PolicyConfigurationWrapper(tempConfiguration, policy));

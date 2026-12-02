@@ -16,6 +16,7 @@
 
 package ee.openeid.siva.validation.configuration;
 
+import ee.openeid.siva.validation.validator.AIADownloadBudgetScope;
 import ee.openeid.siva.validation.validator.AIASourceFactory;
 import ee.openeid.siva.validation.validator.CaIssuersUrlLimitingAIASource;
 import ee.openeid.siva.validation.validator.ValidationDownloadBudget;
@@ -37,8 +38,8 @@ public class AIALoaderConfiguration {
         return () -> {
             TimeBoundedDataLoader dataLoader = new TimeBoundedDataLoader(
                     watchdog, properties.getMaxDownloadDuration(), properties.maxResponseSizeBytes(), properties.getAcceptedProtocols(),
-                    new ValidationDownloadBudget(
-                            properties.getMaxRequestsPerValidation(), properties.getMaxDownloadDurationPerValidation()));
+                    AIADownloadBudgetScope.downloadBudget(() -> new ValidationDownloadBudget(
+                            properties.getMaxRequestsPerValidation(), properties.getMaxDownloadDurationPerValidation())));
             dataLoader.setProxyConfig(proxyConfig);
             dataLoader.setTimeoutConnection(properties.connectTimeoutMillis());
             dataLoader.setTimeoutResponse(properties.readTimeoutMillis());

@@ -49,6 +49,8 @@ class ExternalResourceLoaderPropertiesBindingTest {
             assertThat(aia.getReadTimeout()).isEqualTo(Duration.ofSeconds(10));
             assertThat(aia.getMaxResponseSize()).isEqualTo(DataSize.ofMegabytes(1));
             assertThat(aia.getMaxDownloadDuration()).isEqualTo(Duration.ofSeconds(15));
+            assertThat(aia.getMaxUrlsPerCertificate()).isEqualTo(3);
+            assertThat(aia.getMaxRequestsPerValidation()).isEqualTo(10);
             assertThat(policy.getAcceptedProtocols()).containsExactly(Protocol.HTTP, Protocol.HTTPS);
             assertThat(policy.getConnectTimeout()).isEqualTo(Duration.ofSeconds(5));
             assertThat(policy.getReadTimeout()).isEqualTo(Duration.ofSeconds(10));
@@ -67,6 +69,8 @@ class ExternalResourceLoaderPropertiesBindingTest {
                         "siva.external-resources.aia.read-timeout=PT1.5S",
                         "siva.external-resources.aia.max-response-size=512KB",
                         "siva.external-resources.aia.max-download-duration=PT2.5S",
+                        "siva.external-resources.aia.max-urls-per-certificate=2",
+                        "siva.external-resources.aia.max-requests-per-validation=8",
                         "siva.external-resources.signature-policy-document.accepted-protocols=",
                         "siva.external-resources.signature-policy-document.read-timeout=1500",
                         "siva.external-resources.signature-policy-document.max-download-duration=1m",
@@ -81,6 +85,8 @@ class ExternalResourceLoaderPropertiesBindingTest {
                     assertThat(aia.readTimeoutMillis()).isEqualTo(1500);
                     assertThat(aia.maxResponseSizeBytes()).isEqualTo(524288);
                     assertThat(aia.getMaxDownloadDuration()).isEqualTo(Duration.ofMillis(2500));
+                    assertThat(aia.getMaxUrlsPerCertificate()).isEqualTo(2);
+                    assertThat(aia.getMaxRequestsPerValidation()).isEqualTo(8);
                     assertThat(policy.getAcceptedProtocols()).isEmpty();
                     assertThat(policy.readTimeoutMillis()).isEqualTo(1500);
                     assertThat(policy.getMaxDownloadDuration()).isEqualTo(Duration.ofMinutes(1));
@@ -127,6 +133,10 @@ class ExternalResourceLoaderPropertiesBindingTest {
             siva.external-resources.aia.max-download-duration=1ns                      | maxDownloadDuration    | max-download-duration must be at least 1 ms
             siva.external-resources.aia.max-download-duration=2147483648ms             | maxDownloadDuration    | max-download-duration must be at most 2147483647 ms
             siva.external-resources.signature-policy-document.max-download-duration=0ms | maxDownloadDuration   | max-download-duration must be at least 1 ms
+            siva.external-resources.aia.max-urls-per-certificate=0                     | maxUrlsPerCertificate    | max-urls-per-certificate must be at least 1
+            siva.external-resources.aia.max-urls-per-certificate=-1                    | maxUrlsPerCertificate    | max-urls-per-certificate must be at least 1
+            siva.external-resources.aia.max-requests-per-validation=0                  | maxRequestsPerValidation | max-requests-per-validation must be at least 1
+            siva.external-resources.aia.max-requests-per-validation=-1                 | maxRequestsPerValidation | max-requests-per-validation must be at least 1
             siva.external-resources.signature-policy-document.max-requests-per-validation=0  | maxRequestsPerValidation | max-requests-per-validation must be at least 1
             siva.external-resources.signature-policy-document.max-requests-per-validation=-1 | maxRequestsPerValidation | max-requests-per-validation must be at least 1
             """)
@@ -160,6 +170,8 @@ class ExternalResourceLoaderPropertiesBindingTest {
                         "siva.external-resources.aia.read-timeout=",
                         "siva.external-resources.aia.max-response-size=",
                         "siva.external-resources.aia.max-download-duration=",
+                        "siva.external-resources.aia.max-urls-per-certificate=",
+                        "siva.external-resources.aia.max-requests-per-validation=",
                         "siva.external-resources.signature-policy-document.connect-timeout=",
                         "siva.external-resources.signature-policy-document.read-timeout=",
                         "siva.external-resources.signature-policy-document.max-response-size=",
@@ -174,6 +186,8 @@ class ExternalResourceLoaderPropertiesBindingTest {
                     assertThat(aia.getReadTimeout()).isEqualTo(Duration.ofSeconds(10));
                     assertThat(aia.getMaxResponseSize()).isEqualTo(DataSize.ofMegabytes(1));
                     assertThat(aia.getMaxDownloadDuration()).isEqualTo(Duration.ofSeconds(15));
+                    assertThat(aia.getMaxUrlsPerCertificate()).isEqualTo(3);
+                    assertThat(aia.getMaxRequestsPerValidation()).isEqualTo(10);
                     assertThat(policy.getConnectTimeout()).isEqualTo(Duration.ofSeconds(5));
                     assertThat(policy.getReadTimeout()).isEqualTo(Duration.ofSeconds(10));
                     assertThat(policy.getMaxResponseSize()).isEqualTo(DataSize.ofMegabytes(4));

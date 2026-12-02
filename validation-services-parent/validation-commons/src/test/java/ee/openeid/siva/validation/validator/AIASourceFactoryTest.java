@@ -16,14 +16,17 @@
 
 package ee.openeid.siva.validation.validator;
 
+import ch.qos.logback.classic.Level;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import ee.openeid.siva.validation.configuration.AIALoaderConfiguration;
 import ee.openeid.siva.validation.configuration.AIALoaderProperties;
+import ee.openeid.siva.validation.helper.TestLog;
 import eu.europa.esig.dss.model.x509.CertificateToken;
 import eu.europa.esig.dss.service.http.proxy.ProxyConfig;
 import eu.europa.esig.dss.spi.DSSUtils;
 import eu.europa.esig.dss.spi.client.http.Protocol;
 import eu.europa.esig.dss.spi.x509.aia.AIASource;
+import eu.europa.esig.dss.spi.x509.aia.DefaultAIASource;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x509.AccessDescription;
 import org.bouncycastle.asn1.x509.AuthorityInformationAccess;
@@ -48,16 +51,21 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.IntStream;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.ok;
 import static com.github.tomakehurst.wiremock.client.WireMock.stubFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlMatching;
 import static com.github.tomakehurst.wiremock.client.WireMock.verify;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -95,7 +103,7 @@ class AIASourceFactoryTest {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
         generator.initialize(2048);
         keyPair = generator.generateKeyPair();
-        issuerCertificate = certificate(null).getEncoded();
+        issuerCertificate = certificate().getEncoded();
     }
 
     @AfterAll
@@ -286,20 +294,114 @@ class AIASourceFactoryTest {
         verify(2, getRequestedFor(urlEqualTo("/missing")));
     }
 
+    @Test
+    void getCertificatesByAIA_WhenCertificateHasMoreUrlsThanMaxUrlsPerCertificate_TriesFirstOnesOnlyAndWarns() throws Exception {
+        stubFor(get(urlMatching("/missing-\\d+")).willReturn(aResponse().withStatus(404)));
+        TestLog log = new TestLog(CaIssuersUrlLimitingAIASource.class);
+        AIASource aiaSource = createFactory(HTTP_AND_HTTPS, issuerCertificate.length, READ_TIMEOUT).create();
+        CertificateToken certificate = certificate(
+                IntStream.rangeClosed(1, 40).mapToObj(i -> baseUrl + "/missing-" + i).toArray(String[]::new));
+
+        assertThat(aiaSource.getCertificatesByAIA(certificate), empty());
+
+        verify(3, anyRequestedFor(anyUrl()));
+        for (int i = 1; i <= 3; i++) {
+            verify(1, getRequestedFor(urlEqualTo("/missing-" + i)));
+        }
+        log.verifyLogInOrder(is("Certificate " + certificate.getDSSIdAsString()
+                + " has more than 3 distinct CA issuers URLs, only the first 3 are tried"));
+    }
+
+    @Test
+    void getCertificatesByAIA_WhenCertificateHasMaxUrlsPerCertificate_TriesAllWithoutWarning() throws Exception {
+        stubFor(get(urlMatching("/missing-\\d+")).willReturn(aResponse().withStatus(404)));
+        TestLog log = new TestLog(CaIssuersUrlLimitingAIASource.class);
+        AIASource aiaSource = createFactory(HTTP_AND_HTTPS, issuerCertificate.length, READ_TIMEOUT).create();
+
+        aiaSource.getCertificatesByAIA(certificate(baseUrl + "/missing-1", baseUrl + "/missing-2", baseUrl + "/missing-3"));
+
+        verify(3, anyRequestedFor(anyUrl()));
+        log.verifyLogEmpty();
+    }
+
+    @Test
+    void getCertificatesByAIA_WhenCertificateRepeatsUrl_DoesNotCountRepeats() throws Exception {
+        stubFor(get("/missing").willReturn(aResponse().withStatus(404)));
+        stubFor(get("/issuer.crt.pem").willReturn(ok().withBody(issuerCertificate)));
+        AIASource aiaSource = createFactory(2, 10).create();
+        String repeatedUrl = baseUrl + "/missing";
+
+        Set<CertificateToken> certificates = aiaSource.getCertificatesByAIA(
+                certificate(repeatedUrl, repeatedUrl, repeatedUrl, baseUrl + "/issuer.crt.pem"));
+
+        assertThat(certificates, hasSize(1));
+        verify(1, getRequestedFor(urlEqualTo("/missing")));
+    }
+
+    @Test
+    void getCertificatesByAIA_WhenCertificateHasUrlsWithNotAcceptedProtocol_DoesNotCountThem() throws Exception {
+        stubFor(get("/issuer.crt.pem").willReturn(ok().withBody(issuerCertificate)));
+        AIASource aiaSource = createFactory(HTTP_AND_HTTPS, issuerCertificate.length, READ_TIMEOUT).create();
+
+        Set<CertificateToken> certificates = aiaSource.getCertificatesByAIA(certificate(
+                "ldap://localhost/1", "ldap://localhost/2", "ldap://localhost/3", baseUrl + "/issuer.crt.pem"));
+
+        assertThat(certificates, hasSize(1));
+    }
+
+    @Test
+    void getCertificatesByAIA_WhenCertificatesExceedMaxRequestsPerValidation_DownloadsFirstOnesOnly() throws Exception {
+        stubFor(get(urlMatching("/issuer-\\d+")).willReturn(ok().withBody(issuerCertificate)));
+        TestLog log = new TestLog(DefaultAIASource.class);
+        AIASource aiaSource = createFactory(HTTP_AND_HTTPS, issuerCertificate.length, READ_TIMEOUT).create();
+
+        for (int i = 1; i <= 10; i++) {
+            assertThat(aiaSource.getCertificatesByAIA(certificate(baseUrl + "/issuer-" + i)), hasSize(1));
+        }
+        assertThat(aiaSource.getCertificatesByAIA(certificate(baseUrl + "/issuer-11")), empty());
+
+        verify(10, anyRequestedFor(anyUrl()));
+        log.verifyLogInOrder(event -> event.getLevel() == Level.WARN, is("Unable to retrieve AIA certificates with URL '"
+                + baseUrl + "/issuer-11' : The limit of 10 requests per validation has been reached"));
+    }
+
+    @Test
+    void getCertificatesByAIA_WhenMaxRequestsPerValidationIsConfigured_UsesItForAllUrlsOfCertificate() throws Exception {
+        stubFor(get("/missing").willReturn(aResponse().withStatus(404)));
+        AIASource aiaSource = createFactory(3, 1).create();
+
+        assertThat(aiaSource.getCertificatesByAIA(certificate(baseUrl + "/missing", baseUrl + "/issuer.crt.pem")), empty());
+
+        verify(1, anyRequestedFor(anyUrl()));
+    }
+
+    @Test
+    void getCertificatesByAIA_WhenLimitWasReachedForEarlierAiaSource_DownloadsAgain() throws Exception {
+        stubFor(get(urlMatching("/issuer-\\d+")).willReturn(ok().withBody(issuerCertificate)));
+        AIASourceFactory factory = createFactory(3, 1);
+        AIASource earlierAiaSource = factory.create();
+        earlierAiaSource.getCertificatesByAIA(certificate(baseUrl + "/issuer-1"));
+        earlierAiaSource.getCertificatesByAIA(certificate(baseUrl + "/issuer-2"));
+
+        assertThat(factory.create().getCertificatesByAIA(certificate(baseUrl + "/issuer-2")), hasSize(1));
+    }
+
     private static String writeIssuerFile(Path directory) throws Exception {
         return Files.write(directory.resolve("issuer.crt.pem"), issuerCertificate).toUri().toString();
     }
 
-    private static CertificateToken certificate(String caIssuersUrl) throws Exception {
+    private static CertificateToken certificate(String... caIssuersUrls) throws Exception {
         X500Name name = new X500Name("CN=Test");
         Instant now = Instant.now();
         JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
                 name, BigInteger.ONE, Date.from(now.minus(Duration.ofDays(1))), Date.from(now.plus(Duration.ofDays(1))),
                 name, keyPair.getPublic()
         );
-        if (caIssuersUrl != null) {
-            builder.addExtension(Extension.authorityInfoAccess, false, new AuthorityInformationAccess(new AccessDescription(
-                    AccessDescription.id_ad_caIssuers, new GeneralName(GeneralName.uniformResourceIdentifier, caIssuersUrl))));
+        if (caIssuersUrls.length > 0) {
+            builder.addExtension(Extension.authorityInfoAccess, false, new AuthorityInformationAccess(Arrays.stream(caIssuersUrls)
+                    .map(url -> new AccessDescription(
+                            AccessDescription.id_ad_caIssuers, new GeneralName(GeneralName.uniformResourceIdentifier, url)))
+                    .toArray(AccessDescription[]::new)));
         }
         byte[] encoded = builder.build(new JcaContentSignerBuilder("SHA256withRSA").build(keyPair.getPrivate())).getEncoded();
         return DSSUtils.loadCertificate(encoded);
@@ -317,6 +419,15 @@ class AIASourceFactoryTest {
         properties.setConnectTimeout(Duration.ofSeconds(1));
         properties.setReadTimeout(readTimeout);
         properties.setMaxResponseSize(DataSize.ofBytes(maxResponseSize));
+        return new AIALoaderConfiguration().aiaSourceFactory(properties, new ProxyConfig(), WATCHDOG);
+    }
+
+    private static AIASourceFactory createFactory(int maxUrlsPerCertificate, int maxRequestsPerValidation) {
+        AIALoaderProperties properties = new AIALoaderProperties();
+        properties.setConnectTimeout(Duration.ofSeconds(1));
+        properties.setReadTimeout(READ_TIMEOUT);
+        properties.setMaxUrlsPerCertificate(maxUrlsPerCertificate);
+        properties.setMaxRequestsPerValidation(maxRequestsPerValidation);
         return new AIALoaderConfiguration().aiaSourceFactory(properties, new ProxyConfig(), WATCHDOG);
     }
 }

@@ -16,6 +16,10 @@
 
 package ee.openeid.siva.validation.configuration;
 
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
+import lombok.Getter;
+import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.util.unit.DataSize;
 import org.springframework.validation.annotation.Validated;
@@ -24,7 +28,18 @@ import java.time.Duration;
 
 @Validated
 @ConfigurationProperties(prefix = "siva.external-resources.aia")
+@Getter
+@Setter
 public class AIALoaderProperties extends ExternalResourceLoaderProperties {
+
+    @NotNull
+    @Min(value = 1, message = "max-urls-per-certificate must be at least 1")
+    private Integer maxUrlsPerCertificate = 3;
+
+    @NotNull
+    @Min(value = 1, message = "max-requests-per-validation must be at least 1")
+    private Integer maxRequestsPerValidation = 10;
+
     public AIALoaderProperties() {
         super(DataSize.ofMegabytes(1), Duration.ofSeconds(15));
     }

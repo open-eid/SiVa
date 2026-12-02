@@ -17,11 +17,11 @@
 package ee.openeid.siva.validation.configuration;
 
 import ee.openeid.siva.validation.validator.AIASourceFactory;
+import ee.openeid.siva.validation.validator.CaIssuersUrlLimitingAIASource;
 import ee.openeid.siva.validation.validator.ValidationDownloadBudget;
 import ee.openeid.siva.validation.validator.ExternalResourceWatchdog;
 import ee.openeid.siva.validation.validator.TimeBoundedDataLoader;
 import eu.europa.esig.dss.service.http.proxy.ProxyConfig;
-import eu.europa.esig.dss.spi.x509.aia.DefaultAIASource;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -37,13 +37,14 @@ public class AIALoaderConfiguration {
         return () -> {
             TimeBoundedDataLoader dataLoader = new TimeBoundedDataLoader(
                     watchdog, properties.getMaxDownloadDuration(), properties.maxResponseSizeBytes(), properties.getAcceptedProtocols(),
-                    new ValidationDownloadBudget(Integer.MAX_VALUE));
+                    new ValidationDownloadBudget(properties.getMaxRequestsPerValidation()));
             dataLoader.setProxyConfig(proxyConfig);
             dataLoader.setTimeoutConnection(properties.connectTimeoutMillis());
             dataLoader.setTimeoutResponse(properties.readTimeoutMillis());
             dataLoader.setTimeoutSocket(properties.readTimeoutMillis());
 
-            DefaultAIASource aiaSource = new DefaultAIASource(dataLoader);
+            CaIssuersUrlLimitingAIASource aiaSource = new CaIssuersUrlLimitingAIASource(
+                    dataLoader, properties.getMaxUrlsPerCertificate());
             aiaSource.setAcceptedProtocols(properties.getAcceptedProtocols());
             return aiaSource;
         };

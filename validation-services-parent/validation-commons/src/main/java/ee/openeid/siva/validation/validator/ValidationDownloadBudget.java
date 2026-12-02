@@ -16,6 +16,7 @@
 
 package ee.openeid.siva.validation.validator;
 
+import eu.europa.esig.dss.spi.exception.DSSExternalResourceException;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.HashMap;
@@ -29,21 +30,35 @@ import java.util.function.Supplier;
  * again for the same URL. A failed download can take the whole time budget of a request, and DSS
  * asks again for every signature or certificate that refers to the same URL.
  * <p>
+ * At most {@code maxRequests} downloads are made. Further URLs fail without a request; the URLs
+ * come from the validated document, so their number is not limited otherwise.
+ * <p>
  * Create a new instance for every validation, so that the results live for one validation only.
  */
 @Slf4j
 public class ValidationDownloadBudget {
 
+    private final int maxRequests;
+    // One result for every download made, so its size is also the number of downloads
     private final Map<String, Result> results = new HashMap<>();
+
+    public ValidationDownloadBudget(int maxRequests) {
+        this.maxRequests = maxRequests;
+    }
 
     byte[] download(String url, Supplier<byte[]> download) {
         Result result = results.get(url);
-        if (result == null) {
-            result = Result.of(download);
-            results.put(url, result);
-        } else {
+        if (result != null) {
             log.debug("Returning the earlier result for {}", url);
+            return result.get();
         }
+        if (results.size() >= maxRequests) {
+            // Not remembered: the number of such URLs is not limited.
+            // DSS callers log the failure themselves, with this message as the reason
+            throw new DSSExternalResourceException("The limit of " + maxRequests + " requests per validation has been reached");
+        }
+        result = Result.of(download);
+        results.put(url, result);
         return result.get();
     }
 

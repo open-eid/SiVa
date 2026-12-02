@@ -17,12 +17,15 @@
 package ee.openeid.siva.validation.validator;
 
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
+import ch.qos.logback.classic.Level;
 import ee.openeid.siva.validation.configuration.SignaturePolicyDocumentLoaderConfiguration;
 import ee.openeid.siva.validation.configuration.SignaturePolicyDocumentLoaderProperties;
+import ee.openeid.siva.validation.helper.TestLog;
 import eu.europa.esig.dss.model.DSSDocument;
 import eu.europa.esig.dss.spi.DSSUtils;
 import eu.europa.esig.dss.spi.client.http.Protocol;
 import eu.europa.esig.dss.spi.policy.SignaturePolicyProvider;
+import org.hamcrest.Matcher;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -45,6 +48,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
@@ -55,6 +59,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.ok;
 import static com.github.tomakehurst.wiremock.client.WireMock.stubFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlMatching;
 import static com.github.tomakehurst.wiremock.client.WireMock.verify;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -310,6 +315,96 @@ class SignaturePolicyProviderFactoryTest {
         verify(2, getRequestedFor(urlEqualTo("/missing")));
     }
 
+    @Test
+    void getSignaturePolicyByUrl_WhenUrlsExceedMaxRequestsPerValidation_DownloadsFirstOnesOnly() {
+        stubFor(get(urlMatching("/policy-\\d+")).willReturn(ok().withBody(POLICY)));
+        TestLog log = new TestLog(SignaturePolicyProvider.class);
+        SignaturePolicyProvider signaturePolicyProvider = signaturePolicyProviderFactory.create();
+
+        for (int i = 1; i <= 3; i++) {
+            assertThat(DSSUtils.toByteArray(signaturePolicyProvider.getSignaturePolicyByUrl(baseUrl + "/policy-" + i)), is(POLICY));
+        }
+        for (int i = 4; i <= 10; i++) {
+            assertThat(signaturePolicyProvider.getSignaturePolicyByUrl(baseUrl + "/policy-" + i), nullValue());
+        }
+
+        verify(3, anyRequestedFor(anyUrl()));
+        log.verifyLogInOrder(
+                event -> event.getLevel() == Level.WARN && event.getThrowableProxy() != null
+                        && "The limit of 3 requests per validation has been reached".equals(event.getThrowableProxy().getMessage()),
+                IntStream.rangeClosed(4, 10)
+                        .mapToObj(i -> is("Unable to download the signature policy with url '" + baseUrl + "/policy-" + i + "'"))
+                        .toArray(Matcher[]::new));
+    }
+
+    @Test
+    void getSignaturePolicyByUrl_WhenMaxRequestsPerValidationIsConfigured_UsesIt() {
+        stubFor(get(urlMatching("/policy-\\d+")).willReturn(ok().withBody(POLICY)));
+        SignaturePolicyProvider signaturePolicyProvider = createFactory(HTTP_AND_HTTPS, READ_TIMEOUT, MAX_DOWNLOAD_DURATION, 1).create();
+
+        assertThat(DSSUtils.toByteArray(signaturePolicyProvider.getSignaturePolicyByUrl(baseUrl + "/policy-1")), is(POLICY));
+        assertThat(signaturePolicyProvider.getSignaturePolicyByUrl(baseUrl + "/policy-2"), nullValue());
+
+        verify(1, anyRequestedFor(anyUrl()));
+    }
+
+    @Test
+    void getSignaturePolicyByUrl_WhenSameUrlIsRepeated_CountsItOnce() {
+        stubFor(get(urlMatching("/policy-\\d+")).willReturn(ok().withBody(POLICY)));
+        SignaturePolicyProvider signaturePolicyProvider = signaturePolicyProviderFactory.create();
+
+        for (int i = 0; i < 5; i++) {
+            signaturePolicyProvider.getSignaturePolicyByUrl(baseUrl + "/policy-1");
+        }
+
+        assertThat(DSSUtils.toByteArray(signaturePolicyProvider.getSignaturePolicyByUrl(baseUrl + "/policy-2")), is(POLICY));
+        assertThat(DSSUtils.toByteArray(signaturePolicyProvider.getSignaturePolicyByUrl(baseUrl + "/policy-3")), is(POLICY));
+        assertThat(signaturePolicyProvider.getSignaturePolicyByUrl(baseUrl + "/policy-4"), nullValue());
+        // Results downloaded before the limit was reached are still returned
+        assertThat(DSSUtils.toByteArray(signaturePolicyProvider.getSignaturePolicyByUrl(baseUrl + "/policy-1")), is(POLICY));
+        verify(3, anyRequestedFor(anyUrl()));
+    }
+
+    @Test
+    void getSignaturePolicyByUrl_WhenDownloadsFail_CountsThem() {
+        stubFor(get(urlMatching("/missing-\\d+")).willReturn(aResponse().withStatus(404)));
+        stubFor(get("/policy").willReturn(ok().withBody(POLICY)));
+        SignaturePolicyProvider signaturePolicyProvider = signaturePolicyProviderFactory.create();
+
+        for (int i = 1; i <= 3; i++) {
+            signaturePolicyProvider.getSignaturePolicyByUrl(baseUrl + "/missing-" + i);
+        }
+
+        assertThat(signaturePolicyProvider.getSignaturePolicyByUrl(baseUrl + "/policy"), nullValue());
+        verify(0, getRequestedFor(urlEqualTo("/policy")));
+    }
+
+    @Test
+    void getSignaturePolicyByUrl_WhenProtocolIsNotAccepted_DoesNotCountUrl(@TempDir Path tempDir) throws IOException {
+        stubFor(get(urlMatching("/policy-\\d+")).willReturn(ok().withBody(POLICY)));
+        String fileUrl = writeFile(tempDir, SECRET);
+        SignaturePolicyProvider signaturePolicyProvider = signaturePolicyProviderFactory.create();
+
+        for (int i = 1; i <= 3; i++) {
+            assertThat(signaturePolicyProvider.getSignaturePolicyByUrl(fileUrl + "?" + i), nullValue());
+        }
+
+        for (int i = 1; i <= 3; i++) {
+            assertThat(DSSUtils.toByteArray(signaturePolicyProvider.getSignaturePolicyByUrl(baseUrl + "/policy-" + i)), is(POLICY));
+        }
+    }
+
+    @Test
+    void getSignaturePolicyByUrl_WhenLimitWasReachedForEarlierProvider_DownloadsAgain() {
+        stubFor(get(urlMatching("/policy-\\d+")).willReturn(ok().withBody(POLICY)));
+        SignaturePolicyProvider earlierProvider = signaturePolicyProviderFactory.create();
+        for (int i = 1; i <= 4; i++) {
+            earlierProvider.getSignaturePolicyByUrl(baseUrl + "/policy-" + i);
+        }
+
+        assertThat(download(baseUrl + "/policy-4"), is(POLICY));
+    }
+
     private byte[] download(String url) {
         DSSDocument document = signaturePolicyProviderFactory.create().getSignaturePolicyByUrl(url);
         assertThat("no document downloaded from " + url, document, not(nullValue()));
@@ -322,7 +417,14 @@ class SignaturePolicyProviderFactoryTest {
 
     private static SignaturePolicyProviderFactory createFactory(List<Protocol> acceptedProtocols, Duration readTimeout,
                                                                 Duration maxDownloadDuration) {
+        return createFactory(acceptedProtocols, readTimeout, maxDownloadDuration,
+                new SignaturePolicyDocumentLoaderProperties().getMaxRequestsPerValidation());
+    }
+
+    private static SignaturePolicyProviderFactory createFactory(List<Protocol> acceptedProtocols, Duration readTimeout,
+                                                                Duration maxDownloadDuration, int maxRequestsPerValidation) {
         SignaturePolicyDocumentLoaderProperties properties = new SignaturePolicyDocumentLoaderProperties();
+        properties.setMaxRequestsPerValidation(maxRequestsPerValidation);
         properties.setAcceptedProtocols(acceptedProtocols);
         properties.setConnectTimeout(Duration.ofSeconds(1));
         properties.setReadTimeout(readTimeout);

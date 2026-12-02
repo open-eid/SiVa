@@ -54,6 +54,7 @@ class ExternalResourceLoaderPropertiesBindingTest {
             assertThat(policy.getReadTimeout()).isEqualTo(Duration.ofSeconds(10));
             assertThat(policy.getMaxResponseSize()).isEqualTo(DataSize.ofMegabytes(4));
             assertThat(policy.getMaxDownloadDuration()).isEqualTo(Duration.ofSeconds(30));
+            assertThat(policy.getMaxRequestsPerValidation()).isEqualTo(3);
         });
     }
 
@@ -68,7 +69,8 @@ class ExternalResourceLoaderPropertiesBindingTest {
                         "siva.external-resources.aia.max-download-duration=PT2.5S",
                         "siva.external-resources.signature-policy-document.accepted-protocols=",
                         "siva.external-resources.signature-policy-document.read-timeout=1500",
-                        "siva.external-resources.signature-policy-document.max-download-duration=1m")
+                        "siva.external-resources.signature-policy-document.max-download-duration=1m",
+                        "siva.external-resources.signature-policy-document.max-requests-per-validation=7")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     AIALoaderProperties aia = context.getBean(AIALoaderProperties.class);
@@ -82,6 +84,7 @@ class ExternalResourceLoaderPropertiesBindingTest {
                     assertThat(policy.getAcceptedProtocols()).isEmpty();
                     assertThat(policy.readTimeoutMillis()).isEqualTo(1500);
                     assertThat(policy.getMaxDownloadDuration()).isEqualTo(Duration.ofMinutes(1));
+                    assertThat(policy.getMaxRequestsPerValidation()).isEqualTo(7);
                 });
     }
 
@@ -124,6 +127,8 @@ class ExternalResourceLoaderPropertiesBindingTest {
             siva.external-resources.aia.max-download-duration=1ns                      | maxDownloadDuration    | max-download-duration must be at least 1 ms
             siva.external-resources.aia.max-download-duration=2147483648ms             | maxDownloadDuration    | max-download-duration must be at most 2147483647 ms
             siva.external-resources.signature-policy-document.max-download-duration=0ms | maxDownloadDuration   | max-download-duration must be at least 1 ms
+            siva.external-resources.signature-policy-document.max-requests-per-validation=0  | maxRequestsPerValidation | max-requests-per-validation must be at least 1
+            siva.external-resources.signature-policy-document.max-requests-per-validation=-1 | maxRequestsPerValidation | max-requests-per-validation must be at least 1
             """)
     void context_WhenValueIsOutOfRange_FailsToStart(String property, String field, String message) {
         contextRunner
@@ -158,7 +163,8 @@ class ExternalResourceLoaderPropertiesBindingTest {
                         "siva.external-resources.signature-policy-document.connect-timeout=",
                         "siva.external-resources.signature-policy-document.read-timeout=",
                         "siva.external-resources.signature-policy-document.max-response-size=",
-                        "siva.external-resources.signature-policy-document.max-download-duration=")
+                        "siva.external-resources.signature-policy-document.max-download-duration=",
+                        "siva.external-resources.signature-policy-document.max-requests-per-validation=")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     AIALoaderProperties aia = context.getBean(AIALoaderProperties.class);
@@ -172,6 +178,7 @@ class ExternalResourceLoaderPropertiesBindingTest {
                     assertThat(policy.getReadTimeout()).isEqualTo(Duration.ofSeconds(10));
                     assertThat(policy.getMaxResponseSize()).isEqualTo(DataSize.ofMegabytes(4));
                     assertThat(policy.getMaxDownloadDuration()).isEqualTo(Duration.ofSeconds(30));
+                    assertThat(policy.getMaxRequestsPerValidation()).isEqualTo(3);
                 });
     }
 

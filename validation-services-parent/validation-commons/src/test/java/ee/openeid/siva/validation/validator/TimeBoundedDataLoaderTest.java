@@ -346,7 +346,7 @@ class TimeBoundedDataLoaderTest {
             throw new IOException("TLS socket strategy of the loader");
         };
         TimeBoundedDataLoader loader = withTimeouts(new TimeBoundedDataLoader(
-                WATCHDOG, BUDGET, MAX_RESPONSE_SIZE, HTTP_AND_HTTPS, new ValidationDownloadBudget()) {
+                WATCHDOG, BUDGET, MAX_RESPONSE_SIZE, HTTP_AND_HTTPS, new ValidationDownloadBudget(Integer.MAX_VALUE)) {
             @Override
             protected TlsSocketStrategy getTlsSocketStrategy() {
                 return tlsSocketStrategy;
@@ -537,6 +537,19 @@ class TimeBoundedDataLoaderTest {
         verifyNoInteractions(downloadBudget);
     }
 
+    @Test
+    void get_WhenMaxRequestsOfDownloadBudgetIsReached_FailsWithoutRequest() {
+        stubFor(get(urlMatching("/ok\\?.*")).willReturn(ok().withBody(CONTENT)));
+        TimeBoundedDataLoader loader = withTimeouts(new TimeBoundedDataLoader(
+                WATCHDOG, BUDGET, MAX_RESPONSE_SIZE, HTTP_AND_HTTPS, new ValidationDownloadBudget(1)));
+        loader.get(baseUrl + "/ok?1");
+
+        DSSExternalResourceException exception = assertThrows(DSSExternalResourceException.class, () -> loader.get(baseUrl + "/ok?2"));
+
+        assertThat(exception.getMessage(), is("The limit of 1 requests per validation has been reached"));
+        verify(0, getRequestedFor(urlEqualTo("/ok?2")));
+    }
+
     private static void assertFailsAtBudget(Executable call) {
         long start = System.nanoTime();
         assertTimeoutPreemptively(TEST_TIMEOUT, () -> assertThrows(DSSExternalResourceException.class, call));
@@ -551,7 +564,7 @@ class TimeBoundedDataLoaderTest {
 
     private static TimeBoundedDataLoader loader(ExternalResourceWatchdog watchdog, Duration budget, List<Protocol> acceptedProtocols) {
         return withTimeouts(new TimeBoundedDataLoader(
-                watchdog, budget, MAX_RESPONSE_SIZE, acceptedProtocols, new ValidationDownloadBudget()));
+                watchdog, budget, MAX_RESPONSE_SIZE, acceptedProtocols, new ValidationDownloadBudget(Integer.MAX_VALUE)));
     }
 
     /** Loader for which every host name resolves to the given addresses, after the given delay. */
@@ -573,7 +586,7 @@ class TimeBoundedDataLoaderTest {
             }
         };
         return withTimeouts(new TimeBoundedDataLoader(
-                WATCHDOG, BUDGET, MAX_RESPONSE_SIZE, HTTP_AND_HTTPS, new ValidationDownloadBudget()) {
+                WATCHDOG, BUDGET, MAX_RESPONSE_SIZE, HTTP_AND_HTTPS, new ValidationDownloadBudget(Integer.MAX_VALUE)) {
             @Override
             DnsResolver getDnsResolver() {
                 return dnsResolver;

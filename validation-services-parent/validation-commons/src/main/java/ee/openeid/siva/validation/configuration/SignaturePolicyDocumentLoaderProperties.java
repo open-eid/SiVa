@@ -16,6 +16,10 @@
 
 package ee.openeid.siva.validation.configuration;
 
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
+import lombok.Getter;
+import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.util.unit.DataSize;
 import org.springframework.validation.annotation.Validated;
@@ -25,6 +29,13 @@ import java.time.Duration;
 @Validated
 @ConfigurationProperties(prefix = "siva.external-resources.signature-policy-document")
 public class SignaturePolicyDocumentLoaderProperties extends ExternalResourceLoaderProperties {
+
+    @Getter
+    @Setter
+    @NotNull
+    @Min(value = 1, message = "max-requests-per-validation must be at least 1")
+    private Integer maxRequestsPerValidation = 3;
+
     public SignaturePolicyDocumentLoaderProperties() {
         super(DataSize.ofMegabytes(4), Duration.ofSeconds(30));
     }

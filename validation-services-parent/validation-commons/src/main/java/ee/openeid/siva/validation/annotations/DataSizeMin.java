@@ -14,9 +14,8 @@
  * See the Licence for the specific language governing permissions and limitations under the Licence.
  */
 
-package ee.openeid.siva.webapp.request.validation.annotations;
+package ee.openeid.siva.validation.annotations;
 
-import ee.openeid.siva.webapp.request.validation.validators.DataSizeMinValidator;
 import org.springframework.util.unit.DataUnit;
 
 import jakarta.validation.Constraint;

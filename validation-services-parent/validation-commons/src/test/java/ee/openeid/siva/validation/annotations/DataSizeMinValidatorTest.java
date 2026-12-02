@@ -14,10 +14,8 @@
  * See the Licence for the specific language governing permissions and limitations under the Licence.
  */
 
-package ee.openeid.siva.webapp.request.validation;
+package ee.openeid.siva.validation.annotations;
 
-import ee.openeid.siva.webapp.request.validation.annotations.DataSizeMin;
-import ee.openeid.siva.webapp.request.validation.validators.DataSizeMinValidator;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;

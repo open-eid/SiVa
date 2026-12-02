@@ -16,7 +16,7 @@
 
 package ee.openeid.siva.webapp.configuration;
 
-import ee.openeid.siva.webapp.request.validation.annotations.DataSizeMin;
+import ee.openeid.siva.validation.annotations.DataSizeMin;
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Configuration;

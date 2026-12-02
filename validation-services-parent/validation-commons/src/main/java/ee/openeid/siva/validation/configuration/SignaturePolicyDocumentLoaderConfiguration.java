@@ -37,7 +37,8 @@ public class SignaturePolicyDocumentLoaderConfiguration {
         return () -> {
             TimeBoundedDataLoader dataLoader = new TimeBoundedDataLoader(
                     watchdog, properties.getMaxDownloadDuration(), properties.maxResponseSizeBytes(), properties.getAcceptedProtocols(),
-                    new ValidationDownloadBudget(properties.getMaxRequestsPerValidation()));
+                    new ValidationDownloadBudget(
+                            properties.getMaxRequestsPerValidation(), properties.getMaxDownloadDurationPerValidation()));
             // Take the proxy from the JVM's ProxySelector (http(s).proxyHost, http.nonProxyHosts), like the
             // previous HttpURLConnection-based loader did. Do not set a ProxyConfig: DSS would replace the
             // ProxySelector and http.nonProxyHosts would no longer apply.

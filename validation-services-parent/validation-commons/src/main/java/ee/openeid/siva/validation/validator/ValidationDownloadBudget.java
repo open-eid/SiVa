@@ -19,6 +19,7 @@ package ee.openeid.siva.validation.validator;
 import eu.europa.esig.dss.spi.exception.DSSExternalResourceException;
 import lombok.extern.slf4j.Slf4j;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -33,17 +34,24 @@ import java.util.function.Supplier;
  * At most {@code maxRequests} downloads are made. Further URLs fail without a request; the URLs
  * come from the validated document, so their number is not limited otherwise.
  * <p>
+ * The downloads may take at most {@code maxDuration} in total. Once it is used up, further
+ * URLs fail without a request; {@link TimeBoundedDataLoader} ends a request when the remaining
+ * time runs out. Only the time spent downloading counts, not the rest of the validation.
+ * <p>
  * Create a new instance for every validation, so that the results live for one validation only.
  */
 @Slf4j
 public class ValidationDownloadBudget {
 
     private final int maxRequests;
+    private final Duration maxDuration;
+    private long downloadNanos;
     // One result for every download made, so its size is also the number of downloads
     private final Map<String, Result> results = new HashMap<>();
 
-    public ValidationDownloadBudget(int maxRequests) {
+    public ValidationDownloadBudget(int maxRequests, Duration maxDuration) {
         this.maxRequests = maxRequests;
+        this.maxDuration = maxDuration;
     }
 
     byte[] download(String url, Supplier<byte[]> download) {
@@ -57,9 +65,24 @@ public class ValidationDownloadBudget {
             // DSS callers log the failure themselves, with this message as the reason
             throw new DSSExternalResourceException("The limit of " + maxRequests + " requests per validation has been reached");
         }
+        if (remainingDuration().isZero()) {
+            throw new DSSExternalResourceException(
+                    "The limit of " + maxDuration.toMillis() + " ms of download time per validation has been reached");
+        }
+        long start = System.nanoTime();
         result = Result.of(download);
+        downloadNanos += System.nanoTime() - start;
         results.put(url, result);
         return result.get();
+    }
+
+    Duration getMaxDuration() {
+        return maxDuration;
+    }
+
+    /** Time left for downloads, zero if used up. A download in progress counts only after it has ended. */
+    Duration remainingDuration() {
+        return Duration.ofNanos(Math.max(0, maxDuration.toNanos() - downloadNanos));
     }
 
     private record Result(byte[] content, RuntimeException failure) {

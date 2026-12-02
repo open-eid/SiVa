@@ -61,6 +61,11 @@ public abstract class ExternalResourceLoaderProperties implements InitializingBe
     @DurationMax(millis = Integer.MAX_VALUE, message = "max-download-duration " + DURATION_MAX_MESSAGE)
     private Duration maxDownloadDuration;
 
+    @NotNull
+    @DurationMin(millis = 1, message = "max-download-duration-per-validation " + DURATION_MIN_MESSAGE)
+    @DurationMax(millis = Integer.MAX_VALUE, message = "max-download-duration-per-validation " + DURATION_MAX_MESSAGE)
+    private Duration maxDownloadDurationPerValidation = Duration.ofSeconds(30);
+
     protected ExternalResourceLoaderProperties(DataSize defaultMaxResponseSize, Duration defaultMaxDownloadDuration) {
         this.maxResponseSize = defaultMaxResponseSize;
         this.maxDownloadDuration = defaultMaxDownloadDuration;
@@ -70,10 +75,14 @@ public abstract class ExternalResourceLoaderProperties implements InitializingBe
     public void afterPropertiesSet() {
         // Not a validation error: existing installations with a long read-timeout must keep starting
         // when the new max-download-duration default is shorter
+        String prefix = AnnotatedElementUtils.findMergedAnnotation(getClass(), ConfigurationProperties.class).prefix();
         if (readTimeout.compareTo(maxDownloadDuration) > 0) {
-            String prefix = AnnotatedElementUtils.findMergedAnnotation(getClass(), ConfigurationProperties.class).prefix();
             log.warn("{}.read-timeout ({}) is longer than {}.max-download-duration ({}), read-timeout has no effect",
                     prefix, readTimeout, prefix, maxDownloadDuration);
+        }
+        if (maxDownloadDuration.compareTo(maxDownloadDurationPerValidation) > 0) {
+            log.warn("{}.max-download-duration ({}) is longer than {}.max-download-duration-per-validation ({}), "
+                    + "max-download-duration has no effect", prefix, maxDownloadDuration, prefix, maxDownloadDurationPerValidation);
         }
     }
 

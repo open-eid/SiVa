@@ -28,6 +28,7 @@ import org.apache.hc.client5.http.ssl.TlsSocketStrategy;
 import org.apache.hc.core5.http.HttpEntity;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -88,6 +89,8 @@ import static org.mockito.Mockito.when;
 class TimeBoundedDataLoaderTest {
 
     private static final Duration BUDGET = Duration.ofSeconds(1);
+    // Download time per validation, for the tests that are not about it
+    private static final Duration LONG_VALIDATION_BUDGET = Duration.ofHours(1);
     // Covers client set-up and scheduling delays on a loaded machine. Without the budget these
     // requests end after 4 s or later, so the upper bound still tells the two apart.
     private static final Duration TOLERANCE = Duration.ofSeconds(1);
@@ -115,6 +118,13 @@ class TimeBoundedDataLoaderTest {
 
     private final List<AutoCloseable> resources = new ArrayList<>();
     private String baseUrl;
+
+    @BeforeAll
+    static void warmUp() {
+        // The first request through HttpClient and WireMock takes about as long as BUDGET
+        stubFor(get("/warm-up").willReturn(ok()));
+        loader(WATCHDOG, TEST_TIMEOUT, HTTP_AND_HTTPS).get(wireMock.baseUrl() + "/warm-up");
+    }
 
     @BeforeEach
     void setUp() {
@@ -346,7 +356,7 @@ class TimeBoundedDataLoaderTest {
             throw new IOException("TLS socket strategy of the loader");
         };
         TimeBoundedDataLoader loader = withTimeouts(new TimeBoundedDataLoader(
-                WATCHDOG, BUDGET, MAX_RESPONSE_SIZE, HTTP_AND_HTTPS, new ValidationDownloadBudget(Integer.MAX_VALUE)) {
+                WATCHDOG, BUDGET, MAX_RESPONSE_SIZE, HTTP_AND_HTTPS, longDownloadBudget()) {
             @Override
             protected TlsSocketStrategy getTlsSocketStrategy() {
                 return tlsSocketStrategy;
@@ -541,13 +551,56 @@ class TimeBoundedDataLoaderTest {
     void get_WhenMaxRequestsOfDownloadBudgetIsReached_FailsWithoutRequest() {
         stubFor(get(urlMatching("/ok\\?.*")).willReturn(ok().withBody(CONTENT)));
         TimeBoundedDataLoader loader = withTimeouts(new TimeBoundedDataLoader(
-                WATCHDOG, BUDGET, MAX_RESPONSE_SIZE, HTTP_AND_HTTPS, new ValidationDownloadBudget(1)));
+                WATCHDOG, BUDGET, MAX_RESPONSE_SIZE, HTTP_AND_HTTPS, new ValidationDownloadBudget(1, LONG_VALIDATION_BUDGET)));
         loader.get(baseUrl + "/ok?1");
 
         DSSExternalResourceException exception = assertThrows(DSSExternalResourceException.class, () -> loader.get(baseUrl + "/ok?2"));
 
         assertThat(exception.getMessage(), is("The limit of 1 requests per validation has been reached"));
         verify(0, getRequestedFor(urlEqualTo("/ok?2")));
+    }
+
+    @Test
+    void get_WhenDurationOfDownloadBudgetRunsOut_EndsRequestAndMakesNoFurtherRequests() throws IOException {
+        ScriptedServer server = server(socket -> dribbleHeaders(socket.getOutputStream()));
+        Duration validationBudget = BUDGET.plusMillis(500);
+        TimeBoundedDataLoader loader = withTimeouts(new TimeBoundedDataLoader(
+                WATCHDOG, BUDGET, MAX_RESPONSE_SIZE, HTTP_AND_HTTPS, new ValidationDownloadBudget(Integer.MAX_VALUE, validationBudget)));
+        String url = server.url("http");
+
+        long start = System.nanoTime();
+        DSSExternalResourceException first = assertTimeoutPreemptively(TEST_TIMEOUT,
+                () -> assertThrows(DSSExternalResourceException.class, () -> loader.get(url + "1")));
+        DSSExternalResourceException second = assertTimeoutPreemptively(TEST_TIMEOUT,
+                () -> assertThrows(DSSExternalResourceException.class, () -> loader.get(url + "2")));
+        Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
+        DSSExternalResourceException third = assertThrows(DSSExternalResourceException.class, () -> loader.get(url + "3"));
+
+        assertThat(first.getMessage(), containsString("Max download duration of " + BUDGET.toMillis() + " ms exceeded"));
+        assertThat(second.getMessage(),
+                containsString("Max download duration per validation of " + validationBudget.toMillis() + " ms exceeded"));
+        assertThat(elapsed, allOf(greaterThanOrEqualTo(validationBudget), lessThan(validationBudget.plus(TOLERANCE))));
+        assertThat(third.getMessage(),
+                is("The limit of " + validationBudget.toMillis() + " ms of download time per validation has been reached"));
+        assertThat(server.connections(), is(2));
+    }
+
+    @Test
+    void get_WhenLookupOfRedirectTargetOutlastsBudget_FailsWithoutConnectingToTarget() throws IOException {
+        // The budget runs out during the second lookup, which cannot be interrupted
+        Duration lookupDelay = Duration.ofMillis(700);
+        ScriptedServer target = server(socket -> Thread.sleep(TEST_TIMEOUT.toMillis()));
+        stubFor(get("/redirect").willReturn(aResponse().withStatus(302).withHeader("Location", target.url("http", "redirected.test"))));
+        TimeBoundedDataLoader loader = loader(lookupDelay, InetAddress.getLoopbackAddress());
+        String url = "http://" + RESOLVED_HOST + ":" + wireMock.getPort() + "/redirect";
+
+        long start = System.nanoTime();
+        assertTimeoutPreemptively(TEST_TIMEOUT, () -> assertThrows(DSSExternalResourceException.class, () -> loader.get(url)));
+        Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
+
+        verify(1, getRequestedFor(urlEqualTo("/redirect")));
+        assertThat(target.connections(), is(0));
+        assertThat(elapsed, allOf(greaterThanOrEqualTo(BUDGET), lessThan(lookupDelay.multipliedBy(2).plus(TOLERANCE))));
     }
 
     private static void assertFailsAtBudget(Executable call) {
@@ -564,7 +617,7 @@ class TimeBoundedDataLoaderTest {
 
     private static TimeBoundedDataLoader loader(ExternalResourceWatchdog watchdog, Duration budget, List<Protocol> acceptedProtocols) {
         return withTimeouts(new TimeBoundedDataLoader(
-                watchdog, budget, MAX_RESPONSE_SIZE, acceptedProtocols, new ValidationDownloadBudget(Integer.MAX_VALUE)));
+                watchdog, budget, MAX_RESPONSE_SIZE, acceptedProtocols, longDownloadBudget()));
     }
 
     /** Loader for which every host name resolves to the given addresses, after the given delay. */
@@ -586,12 +639,17 @@ class TimeBoundedDataLoaderTest {
             }
         };
         return withTimeouts(new TimeBoundedDataLoader(
-                WATCHDOG, BUDGET, MAX_RESPONSE_SIZE, HTTP_AND_HTTPS, new ValidationDownloadBudget(Integer.MAX_VALUE)) {
+                WATCHDOG, BUDGET, MAX_RESPONSE_SIZE, HTTP_AND_HTTPS, longDownloadBudget()) {
             @Override
             DnsResolver getDnsResolver() {
                 return dnsResolver;
             }
         });
+    }
+
+    /** Download budget that does not limit the tests that are not about it. */
+    private static ValidationDownloadBudget longDownloadBudget() {
+        return new ValidationDownloadBudget(Integer.MAX_VALUE, LONG_VALIDATION_BUDGET);
     }
 
     private static TimeBoundedDataLoader withTimeouts(TimeBoundedDataLoader loader) {

@@ -37,7 +37,8 @@ public class AIALoaderConfiguration {
         return () -> {
             TimeBoundedDataLoader dataLoader = new TimeBoundedDataLoader(
                     watchdog, properties.getMaxDownloadDuration(), properties.maxResponseSizeBytes(), properties.getAcceptedProtocols(),
-                    new ValidationDownloadBudget(properties.getMaxRequestsPerValidation()));
+                    new ValidationDownloadBudget(
+                            properties.getMaxRequestsPerValidation(), properties.getMaxDownloadDurationPerValidation()));
             dataLoader.setProxyConfig(proxyConfig);
             dataLoader.setTimeoutConnection(properties.connectTimeoutMillis());
             dataLoader.setTimeoutResponse(properties.readTimeoutMillis());

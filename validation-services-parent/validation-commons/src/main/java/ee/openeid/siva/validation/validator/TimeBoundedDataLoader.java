@@ -45,7 +45,9 @@ import java.util.concurrent.ScheduledFuture;
 
 /**
  * HTTP(S) data loader that enforces an absolute time budget per request, covering connecting,
- * the TLS handshake, response headers, body and redirects.
+ * the TLS handshake, response headers, body and redirects. The budget of a request is
+ * {@code maxDownloadDuration}, or what is left of the total time of the {@link ValidationDownloadBudget}
+ * if that is less.
  * <p>
  * {@code readTimeout} alone does not bound a request: it only limits the wait between two reads
  * and resets on every byte received.
@@ -114,7 +116,14 @@ public class TimeBoundedDataLoader extends CommonsDataLoader {
     protected byte[] execute(CloseableHttpClient client, HttpUriRequest request) throws IOException {
         // Same steps as CommonsDataLoader.execute(), with one deadline shared by the watchdog and
         // ConnectionDeadline
-        long deadlineNanos = System.nanoTime() + maxDownloadDuration.toNanos();
+        Duration budget = maxDownloadDuration;
+        String limit = "Max download duration of " + maxDownloadDuration.toMillis() + " ms exceeded";
+        Duration remaining = downloadBudget.remainingDuration();
+        if (remaining.compareTo(budget) < 0) {
+            budget = remaining;
+            limit = "Max download duration per validation of " + downloadBudget.getMaxDuration().toMillis() + " ms exceeded";
+        }
+        long deadlineNanos = System.nanoTime() + budget.toNanos();
         HttpHost httpHost = getHttpHost(request);
         HttpContext context = getHttpContext(httpHost);
         ScheduledFuture<?> abortTask = watchdog.schedule(request::abort, Duration.ofNanos(deadlineNanos - System.nanoTime()));
@@ -126,8 +135,8 @@ public class TimeBoundedDataLoader extends CommonsDataLoader {
                 throw e;
             }
             // DSS callers log the failure themselves, with this message as the reason
-            log.debug("Max download duration of {} ms exceeded: {}", maxDownloadDuration.toMillis(), request.getRequestUri());
-            throw new IOException("Max download duration of " + maxDownloadDuration.toMillis() + " ms exceeded", e);
+            log.debug("{}: {}", limit, request.getRequestUri());
+            throw new IOException(limit, e);
         } finally {
             abortTask.cancel(false);
             ConnectionDeadline.clear();

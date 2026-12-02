@@ -386,6 +386,26 @@ class AIASourceFactoryTest {
         assertThat(factory.create().getCertificatesByAIA(certificate(baseUrl + "/issuer-2")), hasSize(1));
     }
 
+    @Test
+    void getCertificatesByAIA_WhenMaxDownloadDurationPerValidationRunsOut_EndsDownloadAndTriesNoFurtherUrls() throws Exception {
+        // Each chunk arrives well within READ_TIMEOUT, so without the limits every download would succeed after ~10 s
+        Duration maxDownloadDuration = Duration.ofSeconds(1);
+        Duration maxDownloadDurationPerValidation = Duration.ofMillis(1200);
+        stubFor(get(urlMatching("/dribble-\\d+")).willReturn(ok().withBody(issuerCertificate).withChunkedDribbleDelay(20, 10_000)));
+        AIASource aiaSource = createFactory(maxDownloadDuration, maxDownloadDurationPerValidation).create();
+        CertificateToken certificate = certificate(baseUrl + "/dribble-1", baseUrl + "/dribble-2", baseUrl + "/dribble-3");
+
+        long start = System.nanoTime();
+        Set<CertificateToken> certificates = assertTimeoutPreemptively(Duration.ofSeconds(5),
+                () -> aiaSource.getCertificatesByAIA(certificate));
+        Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
+
+        assertThat(certificates, empty());
+        // Without the limit per validation the second download would end only at 2 x maxDownloadDuration
+        assertThat(elapsed, allOf(greaterThanOrEqualTo(maxDownloadDurationPerValidation), lessThan(maxDownloadDuration.multipliedBy(2))));
+        verify(0, getRequestedFor(urlEqualTo("/dribble-3")));
+    }
+
     private static String writeIssuerFile(Path directory) throws Exception {
         return Files.write(directory.resolve("issuer.crt.pem"), issuerCertificate).toUri().toString();
     }
@@ -419,6 +439,15 @@ class AIASourceFactoryTest {
         properties.setConnectTimeout(Duration.ofSeconds(1));
         properties.setReadTimeout(readTimeout);
         properties.setMaxResponseSize(DataSize.ofBytes(maxResponseSize));
+        return new AIALoaderConfiguration().aiaSourceFactory(properties, new ProxyConfig(), WATCHDOG);
+    }
+
+    private static AIASourceFactory createFactory(Duration maxDownloadDuration, Duration maxDownloadDurationPerValidation) {
+        AIALoaderProperties properties = new AIALoaderProperties();
+        properties.setConnectTimeout(Duration.ofSeconds(1));
+        properties.setReadTimeout(READ_TIMEOUT);
+        properties.setMaxDownloadDuration(maxDownloadDuration);
+        properties.setMaxDownloadDurationPerValidation(maxDownloadDurationPerValidation);
         return new AIALoaderConfiguration().aiaSourceFactory(properties, new ProxyConfig(), WATCHDOG);
     }
 

@@ -405,6 +405,33 @@ class SignaturePolicyProviderFactoryTest {
         assertThat(download(baseUrl + "/policy-4"), is(POLICY));
     }
 
+    @Test
+    void getSignaturePolicyByUrl_WhenMaxDownloadDurationPerValidationRunsOut_EndsDownloadAndRequestsNoFurtherUrls() {
+        // Each chunk arrives well within READ_TIMEOUT, so without the limits every download would succeed after ~10 s
+        Duration maxDownloadDuration = Duration.ofSeconds(1);
+        Duration maxDownloadDurationPerValidation = Duration.ofMillis(1200);
+        stubFor(get(urlMatching("/dribble-\\d+")).willReturn(ok().withBody(POLICY).withChunkedDribbleDelay(20, 10_000)));
+        SignaturePolicyDocumentLoaderProperties properties = new SignaturePolicyDocumentLoaderProperties();
+        properties.setConnectTimeout(Duration.ofSeconds(1));
+        properties.setReadTimeout(READ_TIMEOUT);
+        properties.setMaxDownloadDuration(maxDownloadDuration);
+        properties.setMaxDownloadDurationPerValidation(maxDownloadDurationPerValidation);
+        SignaturePolicyProvider signaturePolicyProvider = new SignaturePolicyDocumentLoaderConfiguration()
+                .signaturePolicyProviderFactory(properties, WATCHDOG).create();
+
+        long start = System.nanoTime();
+        for (int i = 1; i <= 3; i++) {
+            String url = baseUrl + "/dribble-" + i;
+            assertThat(assertTimeoutPreemptively(Duration.ofSeconds(5), () -> signaturePolicyProvider.getSignaturePolicyByUrl(url)),
+                    nullValue());
+        }
+        Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
+
+        // Without the limit per validation the second download would end only at 2 x maxDownloadDuration
+        assertThat(elapsed, allOf(greaterThanOrEqualTo(maxDownloadDurationPerValidation), lessThan(maxDownloadDuration.multipliedBy(2))));
+        verify(0, getRequestedFor(urlEqualTo("/dribble-3")));
+    }
+
     private byte[] download(String url) {
         DSSDocument document = signaturePolicyProviderFactory.create().getSignaturePolicyByUrl(url);
         assertThat("no document downloaded from " + url, document, not(nullValue()));

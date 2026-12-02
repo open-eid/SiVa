@@ -52,10 +52,24 @@ final class StrictZipRestTestSupport {
 
     static HttpResponse<String> validate(int port, String filename, byte[] document)
             throws IOException, InterruptedException {
-        String requestBody = TestJsonUtils.toJsonString(Map.of(
+        return postValidationRequest(port, Map.of(
                 "filename", filename,
                 "document", Base64.getEncoder().encodeToString(document)
         ));
+    }
+
+    static HttpResponse<String> validate(int port, String filename, byte[] document, String reportType)
+            throws IOException, InterruptedException {
+        return postValidationRequest(port, Map.of(
+                "filename", filename,
+                "document", Base64.getEncoder().encodeToString(document),
+                "reportType", reportType
+        ));
+    }
+
+    private static HttpResponse<String> postValidationRequest(int port, Map<String, Object> validationRequest)
+            throws IOException, InterruptedException {
+        String requestBody = TestJsonUtils.toJsonString(validationRequest);
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/validate"))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8))

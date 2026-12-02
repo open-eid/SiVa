@@ -45,6 +45,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
@@ -55,6 +56,7 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
@@ -93,6 +95,7 @@ class StrictZipContainerHandlerTest {
     private static final long GAMMA_COMPRESSED_LENGTH = TestZipBuilder.deflate(GAMMA_CONTENT).length;
     private static final long GAMMA_LOCAL_HEADER_OFFSET = 30 + "alpha.txt".length() + ALPHA_CONTENT.length;
     private static final long ZIP64_MARKER_32 = TestZipBuilder.ZIP64_MARKER_32;
+    private static final Date ARCHIVE_CREATION_TIME = Date.from(Instant.parse("2026-01-02T03:04:06Z"));
     private static final ZipLimits BASELINE_SCAN_LIMITS = new ZipLimits(1000,
             archiveSize -> Math.max(1_000_000, 100L * archiveSize), compressedSize -> Integer.MAX_VALUE - 8L);
 
@@ -429,13 +432,33 @@ class StrictZipContainerHandlerTest {
         assertRefusedByBothOperations(handler, digestDocument, "unsupported document kind");
     }
 
-    @Test
-    void creatingAnArchiveIsNotSupported() {
-        List<DSSDocument> entries = List.of(new InMemoryDocument(ALPHA_CONTENT, "alpha.txt"));
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = "made-up archive comment")
+    void createdArchiveIsTheOneSecureContainerHandlerCreates(String zipComment) {
+        List<DSSDocument> entries = entriesInTheOrderReportSigningPassesThem();
 
-        assertThatThrownBy(() -> handler.createZipArchive(entries, new Date(0), null))
-                .isExactlyInstanceOf(UnsupportedOperationException.class)
-                .hasMessage("Creating ZIP archives is not supported");
+        DSSDocument created = handler.createZipArchive(entries, ARCHIVE_CREATION_TIME, zipComment);
+
+        assertThat(content(created)).isEqualTo(content(
+                new SecureContainerHandler().createZipArchive(entries, ARCHIVE_CREATION_TIME, zipComment)));
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = "made-up archive comment")
+    void createdArchivePassesTheStrictScanWithTheSameEntries(String zipComment) {
+        List<DSSDocument> entries = entriesInTheOrderReportSigningPassesThem();
+        List<String> entryNames = entries.stream().map(DSSDocument::getName).toList();
+
+        DSSDocument created = handler.createZipArchive(entries, ARCHIVE_CREATION_TIME, zipComment);
+
+        assertThat(handler.scanArchive(created).entries()).extracting(ZipStructure.Entry::name)
+                .containsExactlyElementsOf(entryNames);
+        List<DSSDocument> extracted = handler.extractContainerContent(created);
+        assertThat(extracted).extracting(DSSDocument::getName).containsExactlyElementsOf(entryNames);
+        assertThat(extracted).extracting(StrictZipContainerHandlerTest::content)
+                .containsExactlyElementsOf(entries.stream().map(StrictZipContainerHandlerTest::content).toList());
     }
 
     @Test
@@ -1471,6 +1494,17 @@ class StrictZipContainerHandlerTest {
 
     private static String messageThrownFor(BrokenLimit brokenLimit) {
         return catchThrowable(() -> handlerWith(brokenLimit.adjustment())).getMessage();
+    }
+
+    private static List<DSSDocument> entriesInTheOrderReportSigningPassesThem() {
+        ContainerEntryDocument mimetype = new ContainerEntryDocument(
+                new InMemoryDocument(ascii("application/vnd.etsi.asic-e+zip"), "mimetype"));
+        mimetype.getZipEntry().setCompressionMethod(ZipEntry.STORED);
+        return List.of(
+                mimetype,
+                new InMemoryDocument(ascii("made-up report content"), "made-up-report.json"),
+                new InMemoryDocument(ascii("made-up signature content"), "META-INF/made-up-signatures.xml"),
+                new InMemoryDocument(ascii("made-up manifest content"), "META-INF/made-up-manifest.xml"));
     }
 
     private static TestZipBuilder alphaAndGamma() {

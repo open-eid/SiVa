@@ -84,7 +84,7 @@ public class StrictZipContainerHandler implements ZipContainerHandler {
 
     @Override
     public DSSDocument createZipArchive(List<DSSDocument> containerEntries, Date creationTime, String zipComment) {
-        throw new UnsupportedOperationException("Creating ZIP archives is not supported");
+        return newSecureContainerHandler().createZipArchive(containerEntries, creationTime, zipComment);
     }
 
     public ZipStructure scanArchive(DSSDocument zipArchive) {

@@ -40,6 +40,7 @@ import org.springframework.test.context.junit.jupiter.SpringExtension;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -134,9 +135,8 @@ class HashcodeValidationProxyTest {
         Reports reports;
 
         @Override
-        public Reports validateDocument(ValidationDocument validationDocument) {
-            reports = createDummyReports();
-            return reports;
+        protected List<Reports> validateDocuments(List<ValidationDocument> validationDocuments) {
+            return validationDocuments.stream().map(validationDocument -> reports = createDummyReports()).collect(Collectors.toList());
         }
 
         private Reports createDummyReports() {

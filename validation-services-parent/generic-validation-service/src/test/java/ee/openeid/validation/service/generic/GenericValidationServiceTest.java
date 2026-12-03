@@ -23,6 +23,7 @@ import ee.openeid.siva.validation.document.report.CertificateType;
 import ee.openeid.siva.validation.document.report.Reports;
 import ee.openeid.siva.validation.document.report.SignatureValidationData;
 import ee.openeid.siva.validation.document.report.ValidationConclusion;
+import ee.openeid.siva.validation.exception.ValidationServiceException;
 import ee.openeid.siva.validation.util.CertUtil;
 import eu.europa.esig.dss.enumerations.Indication;
 import eu.europa.esig.dss.model.DSSDocument;
@@ -69,6 +70,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.atLeastOnce;
@@ -152,7 +154,7 @@ class GenericValidationServiceTest extends GenericValidationServiceTestBase {
             Date validationTime = new Date();
             validationDocument.setValidationTime(validationTime);
 
-            validationService.createValidatorFromDocument(validationDocument);
+            validationService.createValidatorFromDocument(validationDocument, aiaSourceFactory.create(), signaturePolicyProviderFactory.create());
 
             verify(validatorMock).setValidationTime(validationTime);
         }
@@ -164,7 +166,7 @@ class GenericValidationServiceTest extends GenericValidationServiceTestBase {
             SignedDocumentValidator validatorMock = Mockito.mock(SignedDocumentValidator.class);
             mockedStaticSignedDocumentValidator.when(() -> SignedDocumentValidator.fromDocument(any(DSSDocument.class))).thenReturn(validatorMock);
 
-            validationService.createValidatorFromDocument(buildValidationDocument("bdoc21-TS.asice"));
+            validationService.createValidatorFromDocument(buildValidationDocument("bdoc21-TS.asice"), aiaSourceFactory.create(), signaturePolicyProviderFactory.create());
 
             verify(validatorMock, never()).setValidationTime(any(Date.class));
         }
@@ -213,6 +215,19 @@ class GenericValidationServiceTest extends GenericValidationServiceTestBase {
                 certificate != null && CertificateExtensionsUtils.getCAIssuersAccessUrls(certificate)
                         .contains(FORBIDDEN_URL)));
         verify(dataLoader, never()).get(FORBIDDEN_URL);
+    }
+
+    @Test
+    void validateDocument_WhenAiaSourceCannotBeCreated_ThrowsValidationServiceException() {
+        IllegalStateException failure = new IllegalStateException("AIA source not available");
+        validationService.setAiaSourceFactory(() -> {
+            throw failure;
+        });
+
+        ValidationServiceException exception = assertThrows(ValidationServiceException.class,
+                () -> validationService.validateDocument(new ValidationDocument()));
+
+        assertThat(exception.getCause(), sameInstance(failure));
     }
 
     @ParameterizedTest

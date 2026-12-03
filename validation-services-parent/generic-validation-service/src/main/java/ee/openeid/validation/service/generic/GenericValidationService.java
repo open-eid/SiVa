@@ -42,6 +42,7 @@ import eu.europa.esig.dss.model.DSSException;
 import eu.europa.esig.dss.model.InMemoryDocument;
 import eu.europa.esig.dss.spi.exception.IllegalInputException;
 import eu.europa.esig.dss.spi.policy.SignaturePolicyProvider;
+import eu.europa.esig.dss.spi.x509.aia.AIASource;
 import eu.europa.esig.dss.spi.tsl.TrustedListsCertificateSource;
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier;
 import eu.europa.esig.dss.validation.SignedDocumentValidator;
@@ -53,7 +54,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
+import java.util.Collections;
+import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 import static ee.openeid.validation.service.generic.GenericValidationConstants.GENERIC_POLICY_SERVICE_BEAN_NAME;
 import static ee.openeid.validation.service.generic.GenericValidationConstants.GENERIC_TRUSTED_LISTS_CERTIFICATE_SOURCE_BEAN_NAME;
@@ -74,6 +78,32 @@ public class GenericValidationService implements ValidationService {
 
     @Override
     public Reports validateDocument(ValidationDocument validationDocument) throws DSSException {
+        return validateDocuments(Collections.singletonList(validationDocument)).get(0);
+    }
+
+    /**
+     * Validates the documents of one validation request, each one separately. They share one AIA
+     * source and one signature policy provider, so that the limits of downloads per validation apply
+     * to the request and not to each of its documents.
+     */
+    protected List<Reports> validateDocuments(List<ValidationDocument> validationDocuments) {
+        AIASource aiaSource;
+        SignaturePolicyProvider signaturePolicyProvider;
+        try {
+            aiaSource = aiaSourceFactory.create();
+            signaturePolicyProvider = signaturePolicyProviderFactory.create();
+        } catch (RuntimeException e) {
+            // Handled as before they were shared, when they were created in the validation of each document
+            endExceptionally(e);
+            throw new ValidationServiceException(getClass().getSimpleName(), e);
+        }
+        return validationDocuments.stream()
+                .map(validationDocument -> validateDocument(validationDocument, aiaSource, signaturePolicyProvider))
+                .collect(Collectors.toList());
+    }
+
+    private Reports validateDocument(ValidationDocument validationDocument, AIASource aiaSource,
+                                     SignaturePolicyProvider signaturePolicyProvider) {
         try {
             if (LOGGER.isInfoEnabled()) {
                 LOGGER.info("WsValidateDocument: begin");
@@ -82,7 +112,7 @@ public class GenericValidationService implements ValidationService {
             if (validationDocument == null) {
                 throw new ValidationServiceException(getClass().getSimpleName(), new Exception("No request document found"));
             }
-            SignedDocumentValidator validator = createValidatorFromDocument(validationDocument);
+            SignedDocumentValidator validator = createValidatorFromDocument(validationDocument, aiaSource, signaturePolicyProvider);
 
             final ConstraintDefinedPolicy policy = signaturePolicyService.getPolicy(validationDocument.getSignaturePolicy());
 
@@ -126,11 +156,11 @@ public class GenericValidationService implements ValidationService {
         }
     }
 
-    protected SignedDocumentValidator createValidatorFromDocument(final ValidationDocument validationDocument) {
+    protected SignedDocumentValidator createValidatorFromDocument(final ValidationDocument validationDocument, AIASource aiaSource,
+                                                                  SignaturePolicyProvider signaturePolicyProvider) {
         final DSSDocument dssDocument = createDssDocument(validationDocument);
         SignedDocumentValidator validator = createSignedDocumentValidator(dssDocument);
-        CommonCertificateVerifier certificateVerifier = createCertificateVerifier();
-        SignaturePolicyProvider signaturePolicyProvider = signaturePolicyProviderFactory.create();
+        CommonCertificateVerifier certificateVerifier = createCertificateVerifier(aiaSource);
 
         LOGGER.debug("Certificate pool size: {}", getCertificatePoolSize(certificateVerifier));
         validator.setCertificateVerifier(certificateVerifier);
@@ -164,12 +194,12 @@ public class GenericValidationService implements ValidationService {
         }
     }
 
-    private CommonCertificateVerifier createCertificateVerifier() {
+    private CommonCertificateVerifier createCertificateVerifier(AIASource aiaSource) {
         CommonCertificateVerifier certificateVerifier = new CommonCertificateVerifier(true);
         certificateVerifier.setTrustedCertSources(trustedListsCertificateSource);
         certificateVerifier.setOcspSource(ocspSourceFactory.create());
         certificateVerifier.setCrlSource(new AlwaysFailingCRLSource());
-        certificateVerifier.setAIASource(aiaSourceFactory.create());
+        certificateVerifier.setAIASource(aiaSource);
         return certificateVerifier;
     }
 

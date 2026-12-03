@@ -26,6 +26,8 @@ import eu.europa.esig.dss.enumerations.DigestAlgorithm;
 import eu.europa.esig.dss.model.DSSDocument;
 import eu.europa.esig.dss.model.DigestDocument;
 import eu.europa.esig.dss.model.InMemoryDocument;
+import eu.europa.esig.dss.spi.policy.SignaturePolicyProvider;
+import eu.europa.esig.dss.spi.x509.aia.AIASource;
 import eu.europa.esig.dss.validation.SignedDocumentValidator;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
@@ -39,17 +41,17 @@ import java.util.stream.Collectors;
 public class HashcodeGenericValidationService extends GenericValidationService {
 
     public Reports validate(List<ValidationDocument> validationDocuments) {
-        List<Reports> reports = validationDocuments.stream().map(validationDocument -> validateDocument(validationDocument)).collect(Collectors.toList());
-        return mergeReportsToOne(reports);
+        return mergeReportsToOne(validateDocuments(validationDocuments));
     }
 
     @Override
-    protected SignedDocumentValidator createValidatorFromDocument(final ValidationDocument validationDocument) {
+    protected SignedDocumentValidator createValidatorFromDocument(final ValidationDocument validationDocument, AIASource aiaSource,
+                                                                  SignaturePolicyProvider signaturePolicyProvider) {
         List<Datafile> datafiles = getDataFileInfoIfNeeded(validationDocument);
         if(!CollectionUtils.isEmpty(datafiles)){
             validationDocument.setDatafiles(datafiles);
         }
-        SignedDocumentValidator validator = super.createValidatorFromDocument(validationDocument);
+        SignedDocumentValidator validator = super.createValidatorFromDocument(validationDocument, aiaSource, signaturePolicyProvider);
         List<DSSDocument> detachedContents = createDetachedContents(validationDocument.getDatafiles());
         validator.setDetachedContents(detachedContents);
         return validator;

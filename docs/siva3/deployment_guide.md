@@ -557,28 +557,45 @@ and signature policy documents from the policy URL of a signature. These URLs co
 so SiVa restricts which protocols are used and how long and how much it reads.
 AIA settings apply to both the Generic and the TimeMark (BDOC) validator; signature policy document settings apply to the Generic validator.
 
+Downloads are also limited per validation: each URL is downloaded at most once, and the number of downloads and their total time are limited.
+When several signatures or certificates refer to the same URL, the result of the first download is used for all of them. A failed download is not retried within the same validation; the next validation downloads the URL again.
+AIA downloads and signature policy document downloads are limited separately. In BDOC validation, all signatures of the container share the limits of AIA downloads. In hashcode validation, all signature files of the request share the limits.
+
 | Property | Description |
 | -------- | ----------- |
 | **siva.externalResources.aia.acceptedProtocols** | Comma-separated list of protocols allowed in AIA URLs. Possible values: `HTTP`, `HTTPS`, `FTP`, `LDAP`, `FILE`. URLs with any other protocol are skipped without a request. Protocols are matched exactly: `HTTP` does not allow `HTTPS` URLs. Redirects returned by the server are followed only if the target protocol is also in this list, at most 5 times; with the default value this includes redirects from HTTPS to HTTP. Only HTTP and HTTPS should be used, see the warning below. <ul><li>Default: **HTTP, HTTPS**</li></ul> |
 | **siva.externalResources.aia.connectTimeout** | Timeout for establishing the connection. <ul><li>Default: **5s**</li></ul> |
 | **siva.externalResources.aia.readTimeout** | Maximum wait for the next data while reading the response. This is not a limit on the total download time, see `maxDownloadDuration`. Should not be longer than `maxDownloadDuration`, otherwise it has no effect and SiVa logs a warning at startup. <ul><li>Default: **10s**</li></ul> |
-| **siva.externalResources.aia.maxDownloadDuration** | Maximum total time of one download, including establishing the connection, the TLS handshake, the response headers and body, and redirects. When the time runs out, the download is aborted and the certificate is not used. <ul><li>Default: **15s**</li></ul> |
+| **siva.externalResources.aia.maxDownloadDuration** | Maximum total time of one download, including establishing the connection, the TLS handshake, the response headers and body, and redirects. When the time runs out, the download is aborted and the certificate is not used. Should not be longer than `maxDownloadDurationPerValidation`, otherwise it has no effect and SiVa logs a warning at startup. <ul><li>Default: **15s**</li></ul> |
+| **siva.externalResources.aia.maxDownloadDurationPerValidation** | Maximum total time of all AIA downloads of one validation. Only the time spent on downloads counts, not the rest of the validation. A download is aborted when the remaining time runs out, even if its own `maxDownloadDuration` has not. Once the time is used up, no further issuer certificates are downloaded and the certificates concerned are validated as if their issuer could not be found. <ul><li>Default: **30s**</li></ul> |
 | **siva.externalResources.aia.maxResponseSize** | Maximum response size. Reading stops when the limit is exceeded and the certificate is not used. <ul><li>Default: **1MB**</li></ul> |
+| **siva.externalResources.aia.maxUrlsPerCertificate** | Maximum number of distinct AIA URLs tried for one certificate, in the order they appear in the certificate. URLs with a protocol that is not accepted do not count. If a certificate has more URLs, only the first ones are tried and SiVa logs a warning. <ul><li>Default: **3**</li></ul> |
+| **siva.externalResources.aia.maxRequestsPerValidation** | Maximum number of AIA downloads in one validation. Failed downloads count; repeated URLs and URLs with a protocol that is not accepted do not. When the limit is reached, no further issuer certificates are downloaded, the certificates concerned are validated as if their issuer could not be found, and a warning is logged for each skipped URL. A download may follow up to 5 redirects, so the number of HTTP requests sent can be up to 6 times this value (60 with the default value). <ul><li>Default: **10**</li></ul> |
 | **siva.externalResources.signaturePolicyDocument.acceptedProtocols** | Comma-separated list of protocols allowed in signature policy document URLs. Possible values: `HTTP`, `HTTPS`, `FTP`, `FILE`. URLs with any other protocol are skipped without a request. Protocols are matched exactly: `HTTP` does not allow `HTTPS` URLs. Redirects returned by the server are followed only if the target protocol is also in this list, at most 5 times; with the default value this includes redirects from HTTPS to HTTP. Only HTTP and HTTPS should be used, see the warning below. <ul><li>Default: **HTTP, HTTPS**</li></ul> |
 | **siva.externalResources.signaturePolicyDocument.connectTimeout** | Timeout for establishing the connection. <ul><li>Default: **5s**</li></ul> |
 | **siva.externalResources.signaturePolicyDocument.readTimeout** | Maximum wait for the next data while reading the response. This is not a limit on the total download time, see `maxDownloadDuration`. Should not be longer than `maxDownloadDuration`, otherwise it has no effect and SiVa logs a warning at startup. <ul><li>Default: **10s**</li></ul> |
-| **siva.externalResources.signaturePolicyDocument.maxDownloadDuration** | Maximum total time of one download, including establishing the connection, the TLS handshake, the response headers and body, and redirects. When the time runs out, the download is aborted and the signature policy document is not used. <ul><li>Default: **30s**</li></ul> |
+| **siva.externalResources.signaturePolicyDocument.maxDownloadDuration** | Maximum total time of one download, including establishing the connection, the TLS handshake, the response headers and body, and redirects. When the time runs out, the download is aborted and the signature policy document is not used. Should not be longer than `maxDownloadDurationPerValidation`, otherwise it has no effect and SiVa logs a warning at startup. <ul><li>Default: **30s**</li></ul> |
+| **siva.externalResources.signaturePolicyDocument.maxDownloadDurationPerValidation** | Maximum total time of all signature policy document downloads of one validation. Only the time spent on downloads counts, not the rest of the validation. A download is aborted when the remaining time runs out, even if its own `maxDownloadDuration` has not. Once the time is used up, no further signature policy documents are downloaded and the signatures referring to them are validated as if the download had failed. <ul><li>Default: **30s**</li></ul> |
 | **siva.externalResources.signaturePolicyDocument.maxResponseSize** | Maximum response size. Reading stops when the limit is exceeded and the signature policy document is not used. <ul><li>Default: **4MB**</li></ul> |
+| **siva.externalResources.signaturePolicyDocument.maxRequestsPerValidation** | Maximum number of signature policy document downloads in one validation. Failed downloads count; repeated URLs and URLs with a protocol that is not accepted do not. When the limit is reached, no further signature policy documents are downloaded, the signatures referring to them are validated as if the download had failed, and a warning is logged for each skipped URL. A download may follow up to 5 redirects, so the number of HTTP requests sent can be up to 6 times this value (18 with the default value). <ul><li>Default: **3**</li></ul> |
 
 Example:
 ```text
 siva.externalResources.signaturePolicyDocument.readTimeout=15s
 siva.externalResources.aia.readTimeout=5s
 siva.externalResources.aia.maxDownloadDuration=20s
+siva.externalResources.aia.maxRequestsPerValidation=20
 ```
 
 !!! note
-    `maxDownloadDuration` applies to HTTP and HTTPS URLs only. For signature policy document URLs, `connectTimeout`, `readTimeout` and `maxResponseSize` are also applied to FTP and FILE URLs. For AIA URLs, no limits are applied to FTP, LDAP and FILE URLs.
+    `maxDownloadDuration` applies to HTTP and HTTPS URLs only. For signature policy document URLs, `connectTimeout`, `readTimeout` and `maxResponseSize` are also applied to FTP and FILE URLs. For AIA URLs, none of these are applied to FTP, LDAP and FILE URLs.
+    Downloads from FTP, LDAP and FILE URLs count towards `maxRequestsPerValidation` and `maxDownloadDurationPerValidation`, but a download in progress is not aborted when the time runs out.
+
+!!! note
+    The content of every download is kept in memory until the validation ends, so that it can be used again for the same URL: at most `maxRequestsPerValidation` times `maxResponseSize` for AIA downloads and the same for signature policy documents. Take this into account when raising these limits.
+
+!!! note
+    In BDOC validation the signatures of a container are validated one after another in the thread that handles the request. Once a limit has been reached, the signatures validated after that are validated without the issuer certificates that would have to be downloaded.
 
 !!! warning
     Do not enable FTP. The Java FTP client used for FTP URLs can exhaust the JVM memory when the server closes the connection in the middle of its greeting. A single validated document can make SiVa unavailable, and no timeout prevents it. This applies to both AIA and signature policy document URLs.
@@ -588,6 +605,7 @@ siva.externalResources.aia.maxDownloadDuration=20s
     Sizes take a whole number with an upper-case unit `B`, `KB`, `MB` or `GB` (for example `512KB`); 1KB is 1024 bytes.
     A value without a unit is read as milliseconds or bytes.
     Values must be positive and at most 2147483647 milliseconds (about 24.8 days) or 2147483647 bytes (one byte less than `2GB`), otherwise SiVa fails to start.
+    `maxUrlsPerCertificate` and `maxRequestsPerValidation` take a whole number of at least 1, otherwise SiVa fails to start.
 
 !!! note
     For BDOC validation, these AIA settings replace the AIA-related settings in the digidoc4j configuration file.
@@ -598,6 +616,10 @@ siva.externalResources.aia.maxDownloadDuration=20s
     Redirects of AIA downloads were followed without checking this list; they are now followed only to the listed protocols, at most 5 times.
     Redirects of signature policy document downloads were followed only to the same protocol; they are now followed to any listed protocol (for example from HTTP to HTTPS), at most 5 times.
     A download that takes longer than `maxDownloadDuration` is aborted; earlier a slow download had no limit on its total time.
+    A URL is downloaded at most once per validation; earlier it was downloaded again for every signature or certificate that referred to it, also after a failure.
+    The number of downloads in one validation is limited: AIA downloads by `maxUrlsPerCertificate` and `maxRequestsPerValidation`, signature policy document downloads by `maxRequestsPerValidation`; earlier it had no limit.
+    The total time of the downloads of one validation is limited by `maxDownloadDurationPerValidation`; earlier it had no limit. A `maxDownloadDuration` that is configured longer than `maxDownloadDurationPerValidation` no longer has an effect; raise `maxDownloadDurationPerValidation` as well to keep it.
+    In BDOC validation, the signatures of a container are validated one after another in the thread that handles the request; earlier they were validated in parallel on the default thread pool of digidoc4j, which all validations shared.
 
 ### ZIP container limits
 

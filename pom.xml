@@ -133,7 +133,7 @@
         <logback-ecs-encoder.version>1.8.0</logback-ecs-encoder.version>
         <wiremock.version>3.13.2</wiremock.version>
 
-        <build-helper-maven-plugin.version>3.8.0</build-helper-maven-plugin.version>
+        <build-helper-maven-plugin.version>3.9.0</build-helper-maven-plugin.version>
         <coveralls-maven-plugin.version>4.3.0</coveralls-maven-plugin.version>
         <findbugs-maven-plugin.version>3.0.5</findbugs-maven-plugin.version>
         <jacoco-maven-plugin.version>0.8.16</jacoco-maven-plugin.version>

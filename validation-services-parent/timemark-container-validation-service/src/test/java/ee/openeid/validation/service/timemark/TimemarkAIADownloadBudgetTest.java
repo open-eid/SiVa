@@ -19,6 +19,7 @@ package ee.openeid.validation.service.timemark;
 import com.sun.net.httpserver.HttpServer;
 import ee.openeid.siva.validation.configuration.AIALoaderConfiguration;
 import ee.openeid.siva.validation.configuration.ReportConfigurationProperties;
+import ee.openeid.siva.validation.configuration.ZipContainerHandlerConfiguration;
 import ee.openeid.siva.validation.document.ValidationDocument;
 import ee.openeid.siva.validation.document.report.Reports;
 import ee.openeid.siva.validation.document.report.SignatureValidationData;
@@ -106,7 +107,8 @@ import static org.hamcrest.Matchers.not;
                 BDOCConfigurationService.class,
                 ReportConfigurationProperties.class,
                 ProxyConfig.class,
-                AIALoaderConfiguration.class
+                AIALoaderConfiguration.class,
+                ZipContainerHandlerConfiguration.class
         },
         properties = "siva.external-resources.aia.max-requests-per-validation=2"
 )

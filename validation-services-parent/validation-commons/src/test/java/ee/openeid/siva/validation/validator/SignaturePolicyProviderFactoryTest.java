@@ -296,6 +296,7 @@ class SignaturePolicyProviderFactoryTest {
     @Test
     void getSignaturePolicyByUrl_WhenSameUrlFailedBefore_ReturnsNullWithoutRequest() {
         stubFor(get("/missing").willReturn(aResponse().withStatus(404)));
+        TestLog log = new TestLog(SignaturePolicyProvider.class);
         SignaturePolicyProvider signaturePolicyProvider = signaturePolicyProviderFactory.create();
 
         for (int i = 0; i < 5; i++) {
@@ -303,6 +304,16 @@ class SignaturePolicyProviderFactoryTest {
         }
 
         verify(1, getRequestedFor(urlEqualTo("/missing")));
+        log.verifyLogInOrder(
+                event -> event.getLevel() == Level.WARN && event.getThrowableProxy() != null
+                        && event.getThrowableProxy().getMessage().startsWith("The download failed earlier in this validation: ")
+                        // One line of reason for every signature that refers to the URL, not a stack trace:
+                        // their number is not limited
+                        && event.getThrowableProxy().getStackTraceElementProxyArray().length == 0
+                        && event.getThrowableProxy().getCause() == null,
+                IntStream.range(0, 4)
+                        .mapToObj(i -> is("Unable to download the signature policy with url '" + baseUrl + "/missing'"))
+                        .toArray(Matcher[]::new));
     }
 
     @Test
@@ -331,7 +342,9 @@ class SignaturePolicyProviderFactoryTest {
         verify(3, anyRequestedFor(anyUrl()));
         log.verifyLogInOrder(
                 event -> event.getLevel() == Level.WARN && event.getThrowableProxy() != null
-                        && "The limit of 3 requests per validation has been reached".equals(event.getThrowableProxy().getMessage()),
+                        && "The limit of 3 requests per validation has been reached".equals(event.getThrowableProxy().getMessage())
+                        // One line of reason for every skipped URL, not a stack trace: their number is not limited
+                        && event.getThrowableProxy().getStackTraceElementProxyArray().length == 0,
                 IntStream.rangeClosed(4, 10)
                         .mapToObj(i -> is("Unable to download the signature policy with url '" + baseUrl + "/policy-" + i + "'"))
                         .toArray(Matcher[]::new));

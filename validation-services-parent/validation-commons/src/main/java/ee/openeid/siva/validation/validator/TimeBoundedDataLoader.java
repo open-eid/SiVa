@@ -19,7 +19,6 @@ package ee.openeid.siva.validation.validator;
 import eu.europa.esig.dss.service.http.commons.CommonsDataLoader;
 import eu.europa.esig.dss.spi.client.http.NativeHTTPDataLoader;
 import eu.europa.esig.dss.spi.client.http.Protocol;
-import eu.europa.esig.dss.spi.exception.DSSExternalResourceException;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.hc.client5.http.DnsResolver;
@@ -96,7 +95,7 @@ public class TimeBoundedDataLoader extends CommonsDataLoader {
         // unknown scheme to httpGet()
         String scheme = schemeOf(url);
         if (!isAcceptedScheme(acceptedProtocols, scheme)) {
-            throw new DSSExternalResourceException("The requested url protocol is not supported: " + url);
+            throw new DownloadRejectedException("The requested url protocol is not supported: " + url);
         }
         return downloadBudget.download(url, () -> download(url, scheme));
     }

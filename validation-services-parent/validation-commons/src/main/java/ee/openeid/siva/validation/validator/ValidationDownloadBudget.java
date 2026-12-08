@@ -16,7 +16,6 @@
 
 package ee.openeid.siva.validation.validator;
 
-import eu.europa.esig.dss.spi.exception.DSSExternalResourceException;
 import lombok.extern.slf4j.Slf4j;
 
 import java.time.Duration;
@@ -29,7 +28,8 @@ import java.util.function.Supplier;
  * <p>
  * Each URL is downloaded at most once: the result, a failure included, is remembered and returned
  * again for the same URL. A failed download can take the whole time budget of a request, and DSS
- * asks again for every signature or certificate that refers to the same URL.
+ * asks again for every signature or certificate that refers to the same URL. A failure is returned
+ * again as a {@link DownloadRejectedException} with the message of the failure.
  * <p>
  * At most {@code maxRequests} downloads are made. Further URLs fail without a request; the URLs
  * come from the validated document, so their number is not limited otherwise.
@@ -61,15 +61,15 @@ public class ValidationDownloadBudget {
         Result result = results.get(url);
         if (result != null) {
             log.debug("Returning the earlier result for {}", url);
-            return result.get();
+            return result.getAgain();
         }
         if (results.size() >= maxRequests) {
             // Not remembered: the number of such URLs is not limited.
             // DSS callers log the failure themselves, with this message as the reason
-            throw new DSSExternalResourceException("The limit of " + maxRequests + " requests per validation has been reached");
+            throw new DownloadRejectedException("The limit of " + maxRequests + " requests per validation has been reached");
         }
         if (remainingDuration().isZero()) {
-            throw new DSSExternalResourceException(
+            throw new DownloadRejectedException(
                     "The limit of " + maxDuration.toMillis() + " ms of download time per validation has been reached");
         }
         long start = System.nanoTime();
@@ -101,6 +101,15 @@ public class ValidationDownloadBudget {
         byte[] get() {
             if (failure != null) {
                 throw failure;
+            }
+            return content;
+        }
+
+        // Not the earlier failure itself: DSS logs the failure of a signature policy document URL with its
+        // stack trace, once for every signature that refers to the URL
+        byte[] getAgain() {
+            if (failure != null) {
+                throw new DownloadRejectedException("The download failed earlier in this validation: " + failure.getMessage());
             }
             return content;
         }

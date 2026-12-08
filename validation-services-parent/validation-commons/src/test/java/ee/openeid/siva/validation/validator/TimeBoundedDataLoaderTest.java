@@ -74,11 +74,11 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
+import static org.hamcrest.Matchers.emptyArray;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.lessThan;
 import static org.hamcrest.Matchers.not;
-import static org.hamcrest.Matchers.sameInstance;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -199,6 +199,16 @@ class TimeBoundedDataLoaderTest {
         assertTimeoutPreemptively(Duration.ofSeconds(5),
                 () -> assertThrows(DSSExternalResourceException.class, () -> loader.get(baseUrl + "/busy")));
         verify(1, getRequestedFor(urlEqualTo("/busy")));
+    }
+
+    @Test
+    void get_WhenProtocolIsNotAccepted_FailsWithoutStackTrace() {
+        TimeBoundedDataLoader loader = loader(HTTP_AND_HTTPS);
+
+        DSSExternalResourceException exception = assertThrows(DSSExternalResourceException.class, () -> loader.get("file:///dev/zero"));
+
+        // DSS logs the failure of every rejected URL with its stack trace, and the number of URLs is not limited
+        assertThat(exception.getStackTrace(), emptyArray());
     }
 
     @ParameterizedTest
@@ -500,14 +510,16 @@ class TimeBoundedDataLoaderTest {
     }
 
     @Test
-    void get_WhenSameUrlFailedBefore_ThrowsEarlierFailureWithoutRequest() {
+    void get_WhenSameUrlFailedBefore_FailsWithEarlierMessageWithoutRequest() {
         stubFor(get("/missing").willReturn(aResponse().withStatus(404)));
         TimeBoundedDataLoader loader = loader(HTTP_AND_HTTPS);
         String url = baseUrl + "/missing";
         DSSExternalResourceException failure = assertThrows(DSSExternalResourceException.class, () -> loader.get(url));
 
         for (int i = 0; i < 4; i++) {
-            assertThat(assertThrows(DSSExternalResourceException.class, () -> loader.get(url)), sameInstance(failure));
+            DSSExternalResourceException again = assertThrows(DSSExternalResourceException.class, () -> loader.get(url));
+            assertThat(again.getMessage(), is("The download failed earlier in this validation: " + failure.getMessage()));
+            assertThat(again.getStackTrace(), emptyArray());
         }
 
         verify(1, getRequestedFor(urlEqualTo("/missing")));

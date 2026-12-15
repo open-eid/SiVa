@@ -644,6 +644,21 @@ Such a document was validated by its content before.
 Containers that pass the check are validated as before.
 The resource limits are described in the [deployment guide](deployment_guide.md#zip-container-limits).
 
+### Changes in fetching AIA certificates and signature policy documents
+
+SiVa limits the downloads that a validated document can cause: issuer certificates from AIA (caIssuers) URLs and
+signature policy documents from policy URLs.
+A download that reaches a limit is handled like a failed download.
+The answer is still HTTP 200 with a validation report, but a signature that was `TOTAL-PASSED` before can get a
+different result, for example `INDETERMINATE` with the sub-indication `SIGNATURE_POLICY_NOT_AVAILABLE` when its
+signature policy document is not downloaded in time.
+This applies to `/validate` and `/validateHashcode`.
+All signatures of a BDOC container share the limits, and so do all signature files of a hashcode validation request.
+
+Documents whose downloads stay within the limits are validated as before.
+The limits and their default values are described in the
+[deployment guide](deployment_guide.md#fetching-aia-certificates-and-signature-policy-documents).
+
 ## Changes in API compared to V3 v3.10.3
 
 ### Changes in validation request for hashcode (non-breaking additions to protocol)

@@ -19,7 +19,7 @@
       
       
       <link rel="icon" href="../../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.1">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
     
     
       
@@ -929,6 +929,45 @@
     <span class="md-ellipsis">
       
         The response
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#changes-in-api-compared-to-v3-v3112" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changes in API compared to V3 v3.11.2
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Changes in API compared to V3 v3.11.2">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#changes-in-validating-zip-based-containers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changes in validating ZIP-based containers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changes-in-fetching-aia-certificates-and-signature-policy-documents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changes in fetching AIA certificates and signature policy documents
       
     </span>
   </a>
@@ -3364,6 +3403,45 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#changes-in-api-compared-to-v3-v3112" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changes in API compared to V3 v3.11.2
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Changes in API compared to V3 v3.11.2">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#changes-in-validating-zip-based-containers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changes in validating ZIP-based containers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changes-in-fetching-aia-certificates-and-signature-policy-documents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changes in fetching AIA certificates and signature policy documents
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#changes-in-api-compared-to-v3-v3103" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4902,6 +4980,31 @@ by a Prometheus server. For more information, visit <a href="https://docs.spring
 
 <h3 id="the-response_3">The response</h3>
 <p>As a response, default plain text is returned in <a href="https://prometheus.io/docs/instrumenting/exposition_formats/">Prometheus exposition format</a>. </p>
+<h2 id="changes-in-api-compared-to-v3-v3112">Changes in API compared to V3 v3.11.2</h2>
+<h3 id="changes-in-validating-zip-based-containers">Changes in validating ZIP-based containers</h3>
+<p>SiVa accepts a ZIP-based container only if its ZIP structure can be read in one way.
+A container that different ZIP readers could interpret differently, or that exceeds a configured resource limit, is answered with HTTP 400 and the error <code>Document malformed or not matching documentType</code> (key <code>document</code>) instead of a validation report.
+This applies to <code>/validate</code> for every container type, and also when such a container</p>
+<ul>
+<li>received a validation report or an internal error (HTTP 500) before,</li>
+<li>is the data file of a time-stamped or signed ASiC-S container.</li>
+</ul>
+<p>A document that is sent with an <code>.asics</code>, <code>.scs</code> or <code>.zip</code> file name and is not a ZIP file is answered with the same error.
+Such a document was validated by its content before.</p>
+<p>Containers that pass the check are validated as before.
+The resource limits are described in the <a href="../deployment_guide/#zip-container-limits">deployment guide</a>.</p>
+<h3 id="changes-in-fetching-aia-certificates-and-signature-policy-documents">Changes in fetching AIA certificates and signature policy documents</h3>
+<p>SiVa limits the downloads that a validated document can cause: issuer certificates from AIA (caIssuers) URLs and
+signature policy documents from policy URLs.
+A download that reaches a limit is handled like a failed download.
+The answer is still HTTP 200 with a validation report, but a signature that was <code>TOTAL-PASSED</code> before can get a
+different result, for example <code>INDETERMINATE</code> with the sub-indication <code>SIGNATURE_POLICY_NOT_AVAILABLE</code> when its
+signature policy document is not downloaded in time.
+This applies to <code>/validate</code> and <code>/validateHashcode</code>.
+All signatures of a BDOC container share the limits, and so do all signature files of a hashcode validation request.</p>
+<p>Documents whose downloads stay within the limits are validated as before.
+The limits and their default values are described in the
+<a href="../deployment_guide/#fetching-aia-certificates-and-signature-policy-documents">deployment guide</a>.</p>
 <h2 id="changes-in-api-compared-to-v3-v3103">Changes in API compared to V3 v3.10.3</h2>
 <h3 id="changes-in-validation-request-for-hashcode-non-breaking-additions-to-protocol">Changes in validation request for hashcode (non-breaking additions to protocol)</h3>
 <table>
